@@ -21,6 +21,8 @@ from claude_token_usage import ClaudeTokenUsage
 POLL_SECONDS = 2
 STALE_SECONDS = 300
 MAX_SNAPSHOT_BYTES = 256 * 1024
+MAX_USAGE_CACHE_BYTES = 1024 * 1024
+AUTH_DEAD_STRIKES = 1
 EVENT_LABELS = {"activated": "已启动账号的用量窗口",
                 "request_accepted": "启动请求已成功，等待确认重置时间",
                 "activation_failed": "用量窗口启动失败",
@@ -56,6 +58,50 @@ def default_snapshot_path():
         root = xdg if xdg.is_absolute() else Path.home() / ".local" / "share"
         return root / "claude-swap" / "schedule-status.json"
     return Path.home() / ".claude-swap-backup" / "schedule-status.json"
+
+
+def default_usage_cache_path(snapshot_path):
+    explicit = os.environ.get("TURZX_CSWAP_USAGE_PATH")
+    if explicit:
+        return Path(explicit).expanduser()
+    return Path(snapshot_path).parent / "cache" / "usage.json"
+
+
+def same_email(shown, cached):
+    if shown == cached:
+        return True
+    local, at, domain = shown.partition("@")
+    cached_local, cached_at, cached_domain = cached.partition("@")
+    if not at or not cached_at or domain != cached_domain or "*" not in local:
+        return False
+    prefix = local.split("*", 1)[0]
+    return bool(prefix) and cached_local.startswith(prefix)
+
+
+def auth_invalid_ids(snapshot_raw, usage_raw):
+    if not isinstance(usage_raw, dict) or not isinstance(usage_raw.get("accounts"), dict):
+        return set()
+    if not isinstance(snapshot_raw, dict) or not isinstance(snapshot_raw.get("accounts"), list):
+        return set()
+    emails = {}
+    for item in snapshot_raw["accounts"]:
+        if isinstance(item, dict) and identifier(item.get("id")) is not None:
+            email = item.get("email")
+            emails[identifier(item.get("id"))] = email.strip().lower() if isinstance(email, str) else None
+    result = set()
+    for key, entry in usage_raw["accounts"].items():
+        account_id = identifier(key)
+        if account_id not in emails or not isinstance(entry, dict):
+            continue
+        strikes = entry.get("authDeadStrikes")
+        if not isinstance(strikes, int) or isinstance(strikes, bool) or strikes < AUTH_DEAD_STRIKES:
+            continue
+        cached = entry.get("email")
+        cached = cached.strip().lower() if isinstance(cached, str) else None
+        if emails[account_id] and cached and not same_email(emails[account_id], cached):
+            continue
+        result.add(account_id)
+    return result
 
 
 def number(value, minimum=0, maximum=100):
@@ -126,7 +172,7 @@ def normalize_snapshot(raw):
     accounts = []
     seen = set()
     active = identifier(raw.get("active_account_id"))
-    for item in raw["accounts"][:32]:
+    for item in raw["accounts"]:
         if not isinstance(item, dict):
             continue
         account_id = identifier(item.get("id"))
@@ -158,6 +204,7 @@ def normalize_snapshot(raw):
                          "is_active": account_id == active,
                          "usage": windows, "updated_at": timestamp(item.get("updated_at")),
                          "status": status(item.get("status")),
+                         "auth_invalid": False,
                          "error": error_label(item.get("error"), "账号同步失败，请检查 cswap 状态。"),
                          "slot": slot, "activation": activation})
     if active not in seen:
@@ -185,6 +232,7 @@ class ClaudeMonitor:
                  clock=time.time, autostart=True):
         self.path = Path(path) if path is not None else default_snapshot_path()
         self.refresh_path = self.path.with_name("schedule-refresh.request")
+        self.usage_path = default_usage_cache_path(self.path) if path is None else self.path.parent / "cache" / "usage.json"
         self.poll_seconds = max(.05, poll_seconds)
         self.stale_seconds = stale_seconds
         self.clock = clock
@@ -206,7 +254,11 @@ class ClaudeMonitor:
                 payload = stream.read(MAX_SNAPSHOT_BYTES + 1)
             if len(payload) > MAX_SNAPSHOT_BYTES:
                 raise ValueError("Snapshot too large")
-            result = normalize_snapshot(json.loads(payload))
+            raw = json.loads(payload)
+            result = normalize_snapshot(raw)
+            invalid = auth_invalid_ids(raw, self._read_usage_cache())
+            for account in result["accounts"]:
+                account["auth_invalid"] = account["id"] in invalid
         except FileNotFoundError:
             error = "未找到 cswap 调度数据，请启动 cswap schedule。"
         except (OSError, ValueError, TypeError, RecursionError):
@@ -218,6 +270,16 @@ class ClaudeMonitor:
             return
         with self.lock:
             self.read_error = error
+
+    def _read_usage_cache(self):
+        try:
+            with self.usage_path.open("rb") as stream:
+                payload = stream.read(MAX_USAGE_CACHE_BYTES + 1)
+            if len(payload) > MAX_USAGE_CACHE_BYTES:
+                return None
+            return json.loads(payload)
+        except (OSError, ValueError, TypeError, RecursionError):
+            return None
 
     def _run(self):
         while not self.stopping.is_set():

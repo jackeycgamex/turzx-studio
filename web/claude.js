@@ -15,11 +15,27 @@
     return (value/divisor).toFixed(1)+unit;
   };
   function tokenSummary(usage){
-    const groups=[['今日',usage?.today],['本周',usage?.week]];
+    const groups=[['今日',usage?.today],['昨日',usage?.yesterday],['本周',usage?.week],['上周',usage?.last_week],['本月',usage?.month]];
+    const rows = groups.map(([name, row]) => `<tr><th scope="row">${name}</th><td>${formatTokens(row?.claude_tokens)}</td><td>${formatTokens(row?.codex_tokens)}</td><td>${formatTokens(row?.tokens)}</td></tr>`).join('');
+    const details = `<button type="button" class="token-detail-trigger" aria-haspopup="dialog" aria-label="查看 Token 明细">明细</button><template><form method="dialog"><header><b>Token 明细</b><button aria-label="关闭明细">关闭</button></header><table><thead><tr><th>时段</th><th>Claude</th><th>Codex</th><th>合计</th></tr></thead><tbody>${rows}</tbody></table></form></template>`;
     const updated=finite(usage?.updated_at)?new Date(usage.updated_at*1000).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai'}):'';
     const freshness=usage?.status==='ok'?'': '；统计暂未更新';
-    return `<div class="claude-token-summary" aria-label="本机 Claude 使用统计" title="本机 Claude Code 使用记录；含输入、输出与缓存；本周从周一开始；金额按标准 API token 价格折算${updated?`；统计时间 ${safe(updated)}`:''}${freshness}">${groups.map(([name,row])=>`<div class="claude-token-period"><span class="claude-token-label">${name} Token</span><div class="claude-token-amount"><strong>${formatTokens(row?.tokens)}</strong><span class="claude-token-cost">${finite(row?.cost_usd)&&row.cost_usd>=0?'$'+row.cost_usd.toLocaleString('en-US',{useGrouping:false,maximumFractionDigits:0}):'—'}</span></div></div>`).join('')}</div>`;
+    return `<div class="claude-token-summary" aria-label="本机 Claude + Codex 使用统计" title="本机 Claude + Codex 使用记录；含输入、输出与缓存；UTC+8，自然周从周一开始，本月从 1 日开始；金额按标准 API token 价格折算，含未定价记录时显示 —${updated?`；统计时间 ${safe(updated)}`:''}${freshness}">${groups.map(([name,row])=>`<div class="claude-token-period"><span class="claude-token-label">${name} Token</span><div class="claude-token-amount"><strong>${formatTokens(row?.tokens)}</strong><span class="claude-token-cost">${finite(row?.cost_usd)&&row.cost_usd>=0?'$'+row.cost_usd.toLocaleString('en-US',{useGrouping:false,maximumFractionDigits:0}):'—'}</span></div></div>`).join('')}${details}</div>`;
   }
+  if (typeof document !== 'undefined') document.addEventListener('click', event => {
+    const trigger = event.target.closest('.token-detail-trigger');
+    if (!trigger) return;
+    const dialog = document.createElement('dialog');
+    dialog.className = 'token-detail-dialog';
+    dialog.setAttribute('aria-label', 'Token 明细');
+    dialog.append(trigger.nextElementSibling.content.cloneNode(true));
+    document.body.append(dialog);
+    dialog.addEventListener('close', () => {
+      dialog.remove();
+      document.querySelector('.token-detail-trigger')?.focus();
+    }, {once: true});
+    dialog.showModal();
+  });
   const activeAccount = data => (data.accounts || []).find(a=>a.id===data.active_account_id) || (data.accounts || []).find(a=>a.is_active);
   const mark = '<svg viewBox="0 0 32 32" aria-hidden="true"><path d="M16 2v28M2 16h28M6 6l20 20M6 26 26 6M10 3l12 26M3 10l26 12M3 22 29 10M10 29 22 3"/></svg>';
   function reset(quota) {
@@ -29,17 +45,22 @@
     const days=Math.floor(minutes/1440),hours=Math.floor(minutes%1440/60);
     return days?`${days}天${hours?hours+'小时':''}后重置`:hours?`${hours}小时${minutes%60?minutes%60+'分':''}后重置`:`${minutes}分后重置`;
   }
-  function quotaCell(title,quota,stale=false,compact=false){
+  function quotaCell(title,quota,stale){
     const value=used(quota),expired=Number.isFinite(stamp(quota?.resets_at))&&stamp(quota.resets_at)<=Date.now();
     const unavailable=value===null,high=!unavailable&&value>=99;
-    return `<section class="claude-quota ${compact?'compact':''} ${stale||expired?'old':''} ${high?'low':''}"><h3>${safe(title)}</h3><p class="claude-quota-label">已使用</p><div class="claude-value">${percent(value)}${unavailable?'':'<small>%</small>'}</div><div class="claude-meter ${unavailable?'unknown':''}"${unavailable?' aria-label="额度未知"':` role="meter" aria-label="${safe(title)}已使用" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${value}"`}><i style="width:${unavailable?0:value}%"></i></div><div class="claude-reset"><strong>${safe(reset(quota))}</strong></div></section>`;
+    return `<section class="claude-quota ${stale||expired?'old':''} ${high?'low':''}">
+      <h3>${safe(title)}</h3>
+      <div class="claude-value">${percent(value)}${unavailable?'':'<small>%</small>'}</div>
+      <div class="claude-meter ${unavailable?'unknown':''}"${unavailable?' aria-label="额度未知"':` role="meter" aria-label="${safe(title)} 用量" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${value}"`}><i style="width:${unavailable?0:value}%"></i></div>
+      <div class="claude-reset"><strong>${safe(reset(quota))}</strong></div>
+    </section>`;
   }
-  function windows(account,stale,compact=false){
-    return quotaCell('5h 窗口',account?.usage?.five_hour,stale,compact)+quotaCell('7d 窗口',account?.usage?.seven_day,stale,compact)+quotaCell('Fable · 7d',account?.usage?.seven_day_fable,stale,compact);
+  function quotas(usage,stale){
+    return quotaCell('5h',usage?.five_hour,stale)+quotaCell('7d',usage?.seven_day,stale)+quotaCell('Fable · 7d',usage?.seven_day_fable,stale);
   }
   function models(account){
     const rows=[['Sonnet',account?.usage?.seven_day_sonnet],['Opus',account?.usage?.seven_day_opus],['Haiku',account?.usage?.seven_day_haiku]].filter(([,q])=>used(q)!==null);
-    return rows.length?`<div class="claude-models">${rows.map(([name,q])=>`<div><span>${name} 周额度已使用</span><strong>${percent(used(q))}%</strong></div>`).join('')}</div>`:'';
+    return rows.length?`<div class="claude-models">${rows.map(([name,q])=>`<div><span>${name} 周额度</span><strong>${percent(used(q))}%</strong></div>`).join('')}</div>`:'';
   }
   function wallpaper(background){
     if(background==='none')return '';
@@ -47,25 +68,63 @@
     const prefix=Object.hasOwn(files,background)?files[background]:files.stand;
     return `<picture class="account-wallpaper" aria-hidden="true"><source media="(max-aspect-ratio: 1/1)" srcset="assets/claude/${prefix}-portrait.png"><img src="assets/claude/${prefix}-landscape.png" alt=""></picture>`;
   }
-  function accountCard(account,index,data,offline){
+  function accountCard(account,data,offline){
     const active=(account.id!=null&&account.id===data.active_account_id)||account.is_active===true,stale=old(account,offline);
-    const name=(account.label||`账号 ${index+1}`).replace(/^Account (\d+)$/, '账号 $1');
-    const status=stale?'旧数据':account.status==='live'||account.status==='ok'?'实时':'未知';
-    return `<article class="account-card ${active?'is-active':''}"><div class="account-card-identity"><div class="account-card-top"><span class="account-number">${String(index+1).padStart(2,'0')}</span><h2 title="${safe(name)}">${safe(name)}</h2>${active?'<span class="account-card-status active-account-badge">当前</span>':''}</div><p class="account-email">${safe(account.email||'')}</p><div class="account-meta"><span>${safe(account.subscription_type||'')}</span><span class="account-status ${stale?'stale':status==='实时'?'live':'unknown'}">${status}</span></div></div><div class="account-card-quotas">${windows(account,stale,true)}</div></article>`;
+    const invalid=account.auth_invalid===true;
+    const status=invalid?'账号失效':stale?'':account.status==='live'||account.status==='ok'?'实时':'未知';
+    return `<article class="account-card ${active?'is-active':''}">
+      <header class="account-meta">
+        ${account.subscription_type?`<span class="account-plan">${safe(account.subscription_type)}</span>`:''}
+        ${status?`<span class="account-status ${invalid?'invalid':status==='实时'?'live':'unknown'}">${status}</span>`:''}
+        ${active?'<span class="active-account-badge">当前</span>':''}
+      </header>
+      <div class="account-card-quotas">${quotas(account.usage,stale)}</div>
+    </article>`;
   }
-  function scene(accounts,data,offline,singleView=false,background='stand'){
-    const count=accounts.length,decorated=['stand','thought','greeting','floral','celestial','atelier','botanical','paperland','glasswave'].includes(background);
-    return `<section class="claude-screen account-scene ${singleView?'claude-single':''} ${decorated?'account-scene-decorated':''}" data-count="${count}" aria-label="Claude ${singleView?'订阅':'多账号'}">${wallpaper(background)}<div class="account-content"><header class="claude-head ${singleView?'':'has-token-summary'}"><h1>${mark}Claude ${singleView?'订阅':'多账号'}</h1>${singleView?'':tokenSummary(data.token_usage)}</header>${count?`<div class="account-cards">${accounts.map((a,i)=>accountCard(a,i,data,offline||data.stale===true)).join('')}</div>${singleView?models(accounts[0]):''}`:`<div class="claude-empty"><span aria-hidden="true">＋</span><h2>${singleView?'等待连接当前账号':'还没有可显示的账号'}</h2><p>连接账号服务后，显示 5h、7d 和 Fable 已使用额度。</p></div>`}</div></section>`;
+  function scene(accounts,data,offline,singleView=false,background='stand',page=null,interactive=false){
+    const count=accounts.length;
+    const paged=page?.pageCount>1;
+    const layout=paged||count>=4?'rows':count>=2?'columns':'single';
+    const title=singleView?'Claude 订阅':'Claude';
+    return `<section class="claude-screen account-scene" data-count="${count}" data-layout="${layout}" aria-label="${title}">
+      <div class="account-content">
+        <header class="claude-head">
+          <h1>${mark}${title}</h1>
+          ${singleView?'':tokenSummary(data.token_usage)}
+        </header>
+        ${count?`<div class="account-cards">${accounts.map(account=>accountCard(account,data,offline||data.stale===true)).join('')}</div>
+          ${singleView?models(accounts[0]):''}`:`<div class="claude-empty">
+          <h2>${singleView?'等待连接当前账号':'还没有可显示的账号'}</h2>
+          <p>连接账号服务后显示额度。</p>
+        </div>`}
+        ${paged?`<div class="account-pager">
+          ${interactive?'<button type="button" data-step="-1" aria-label="上一页">‹</button>':''}
+          <span aria-label="第 ${page.index+1} 页，共 ${page.pageCount} 页">${page.index+1} / ${page.pageCount}</span>
+          ${interactive?'<button type="button" data-step="1" aria-label="下一页">›</button>':''}
+        </div>`:''}
+      </div>
+      ${wallpaper(background)}
+    </section>`;
   }
   function single(data={},offline=false,background='stand'){
     const account=activeAccount(data);
     return scene(account?[account]:[],data,offline,true,background);
   }
-  function overview(data={},offline=false,background='stand'){
-    const all=Array.isArray(data.accounts)?data.accounts:[],accounts=all.slice(0,5);
-    const active=activeAccount(data);
-    if(all.length>5&&active&&!accounts.includes(active))accounts[4]=active;
-    return scene(accounts,data,offline,false,background);
+  function overviewPage(data={},index){
+    const all=Array.isArray(data.accounts)?data.accounts:[];
+    const pageCount=Math.max(1,Math.ceil(all.length/5));
+    if(pageCount===1)return {accounts:all,index:0,pageCount};
+    if(index===undefined){
+      const active=activeAccount(data);
+      index=active?Math.ceil((all.indexOf(active)+1)*pageCount/all.length)-1:0;
+    }
+    const current=(index%pageCount+pageCount)%pageCount;
+    const start=Math.floor(current*all.length/pageCount);
+    const end=Math.floor((current+1)*all.length/pageCount);
+    return {accounts:all.slice(start,end),index:current,pageCount};
   }
-  window.TurzxClaude={single,overview,used,remaining,reset,activeAccount,formatTokens};
+  function overview(data={},offline=false,background='stand',page=overviewPage(data),interactive=false){
+    return scene(page.accounts,data,offline,false,background,page,interactive);
+  }
+  window.TurzxClaude={single,overview,overviewPage,used,remaining,reset,activeAccount,formatTokens};
 })();

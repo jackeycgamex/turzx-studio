@@ -1,5 +1,6 @@
 from datetime import datetime
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -44,6 +45,57 @@ class TokenUsageTests(unittest.TestCase):
         self.assertEqual(value['today']['tokens'],1130)
         self.assertEqual(value['week']['tokens'],3390)
         self.assertAlmostEqual(value['today']['cost_usd'],.00067)
+        self.assertEqual(value['yesterday']['tokens'],2260)
+        self.assertAlmostEqual(value['yesterday']['cost_usd'],.00134)
+        self.assertEqual(value['yesterday']['starts_at'],'2026-11-16T00:00:00+08:00')
+
+    def test_yesterday_crosses_month_and_includes_codex(self):
+        now = datetime.fromisoformat('2026-12-01T10:00:00+08:00').timestamp()
+        path = self.write('month.jsonl', [
+            row('before', '2026-11-29T15:59:59Z'), row('start', '2026-11-29T16:00:00Z'),
+            row('end', '2026-11-30T15:59:59.999Z'), row('today', '2026-11-30T16:00:00Z')])
+        os.utime(path, (now, now))
+        codex = self.root/'codex'
+        codex.mkdir()
+        last = {'total_tokens': 300, 'input_tokens': 200, 'cached_input_tokens': 50, 'output_tokens': 100}
+        (codex/'rollout.jsonl').write_text(''.join(json.dumps(r)+'\n' for r in [
+            {'type': 'turn_context', 'payload': {'model': 'claude-test'}},
+            {'type': 'event_msg', 'timestamp': '2026-11-30T03:00:00Z',
+             'payload': {'type': 'token_count', 'info': {'total_token_usage': {'total_tokens': 300},
+                                                         'last_token_usage': last}}}]))
+        os.utime(codex/'rollout.jsonl', (now, now))
+        counter = ClaudeTokenUsage([self.logs], self.root/'usage.sqlite', codex_roots=[codex],
+                                   clock=lambda: now, pricing_path=self.pricing)
+        result = counter.collect(now)
+        self.assertEqual(result['yesterday']['tokens'], 2560)
+        self.assertEqual(result['yesterday']['claude_tokens'], 2260)
+        self.assertEqual(result['yesterday']['codex_tokens'], 300)
+        self.assertAlmostEqual(result['yesterday']['cost_usd'], .00134 + 150*2e-6 + 50*.2e-6 + 100*10e-6)
+        self.assertEqual(result['yesterday']['messages'], 3)
+        self.assertEqual(result['yesterday']['starts_at'], '2026-11-30T00:00:00+08:00')
+        self.assertEqual([result[k]['tokens'] for k in ('today', 'month')], [1130, 1130])
+
+    def test_last_week_crosses_year_and_month_starts_on_friday(self):
+        now = datetime.fromisoformat('2027-01-04T00:00:00+08:00').timestamp()
+        path = self.write('boundary.jsonl', [
+            row('outside', '2026-12-27T15:59:59Z'), row('previous', '2026-12-27T16:00:00Z'),
+            row('december', '2026-12-31T15:59:59Z'), row('january', '2026-12-31T16:00:00Z'),
+            row('sunday', '2027-01-03T15:59:59.999Z'), row('monday', '2027-01-03T16:00:00Z'),
+            row('future', '2027-01-03T16:00:01Z')])
+        os.utime(path, (now, now))
+        result = self.counter.collect(now)
+        self.assertEqual([result[k]['tokens'] for k in ('today', 'yesterday', 'week', 'last_week', 'month')],
+                         [1130, 1130, 1130, 4520, 3390])
+        self.assertEqual(result['month']['starts_at'], '2027-01-01T00:00:00+08:00')
+
+    def test_month_includes_old_file_before_last_week(self):
+        stamp = datetime.fromisoformat('2026-11-01T00:00:00+08:00').timestamp()
+        path = self.write('old.jsonl', [row('first', '2026-10-31T16:00:00Z')])
+        os.utime(path, (stamp, stamp))
+        result = self.counter.collect(NOW)
+        self.assertEqual(result['month']['tokens'], 1130)
+        self.assertEqual(result['last_week']['tokens'], 0)
+        self.assertEqual(result['month']['cost_usd'], .00067)
 
     def test_duplicates_across_blocks_files_and_restarts_count_once(self):
         self.write('one.jsonl',[row(),row()])
@@ -119,6 +171,14 @@ class TokenUsageTests(unittest.TestCase):
                'cache_creation':{'ephemeral_1h_input_tokens':25}}
         self.assertAlmostEqual(estimate_cost('claude-test',usage,pricing),100001*4e-6+75*2.5e-6+25*4e-6)
         self.assertEqual(estimate_cost('claude-test-20261117',usage,pricing),estimate_cost('claude-test',usage,pricing))
+
+    def test_current_codex_models_have_prices(self):
+        pricing_path = Path(__file__).resolve().parents[1] / 'claude-token-pricing.json'
+        pricing = json.loads(pricing_path.read_text())['models']
+        usage = {'input_tokens': 100, 'cache_read_input_token_cost': 0, 'output_tokens': 50}
+        for model in ('gpt-6.3-astra', 'gpt-5.6-luna'):
+            self.assertIn(model, pricing)
+            self.assertGreater(estimate_cost(model, usage, pricing), 0)
 
     def test_failed_read_preserves_last_totals_with_error_status(self):
         self.write('one.jsonl',[row()])

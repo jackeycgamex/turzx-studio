@@ -65,6 +65,48 @@ class ClaudeSnapshotTests(unittest.TestCase):
         self.assertIn("a•••@example.com", encoded)
         self.assertIn("账号同步失败", encoded)
 
+    def write_usage_cache(self, accounts):
+        cache = self.path.parent / "cache"
+        cache.mkdir(exist_ok=True)
+        (cache / "usage.json").write_text(json.dumps({"schemaVersion": 2, "accounts": accounts}), encoding="utf-8")
+
+    def test_stale_sample_with_valid_login_is_not_auth_invalid(self):
+        self.write_usage_cache({"1": {"email": "alice@example.com", "authDeadStrikes": 0, "lastError": None}})
+        raw = sample()
+        raw["accounts"][0]["updated_at"] = NOW - 3600
+        self.write(raw)
+        account = self.monitor.snapshot()["accounts"][0]
+        self.assertTrue(account["stale"])
+        self.assertFalse(account["auth_invalid"])
+
+    def test_rejected_refresh_marks_account_auth_invalid_without_leaking_cache(self):
+        self.write_usage_cache({"1": {"email": "alice@example.com", "authDeadStrikes": 1,
+                                      "struckFingerprint": "FP_SECRET", "lastError": "invalid_grant"}})
+        raw = sample()
+        raw["accounts"][0]["updated_at"] = NOW - 3600
+        self.write(raw)
+        snapshot = self.monitor.snapshot()
+        self.assertTrue(snapshot["accounts"][0]["auth_invalid"])
+        encoded = json.dumps(snapshot, ensure_ascii=False)
+        for private in ("FP_SECRET", "invalid_grant", "alice@"):
+            self.assertNotIn(private, encoded)
+
+    def test_auth_invalid_matches_masked_identity_and_fails_closed(self):
+        raw = sample()
+        raw["accounts"][0]["email"] = "al***@example.com"
+        self.write_usage_cache({"1": {"email": "alice@example.com", "authDeadStrikes": 1}})
+        self.write(raw)
+        self.assertTrue(self.monitor.snapshot()["accounts"][0]["auth_invalid"])
+        self.write_usage_cache({"1": {"email": "bob@example.com", "authDeadStrikes": 1}})
+        self.write(raw)
+        self.assertFalse(self.monitor.snapshot()["accounts"][0]["auth_invalid"])
+        (self.path.parent / "cache" / "usage.json").write_text("{broken", encoding="utf-8")
+        self.write(raw)
+        self.assertFalse(self.monitor.snapshot()["accounts"][0]["auth_invalid"])
+        (self.path.parent / "cache" / "usage.json").unlink()
+        self.write(raw)
+        self.assertFalse(self.monitor.snapshot()["accounts"][0]["auth_invalid"])
+
     def test_identity_replacement_does_not_merge_quota(self):
         self.write(sample("1", 99))
         raw = sample("2", 8)

@@ -79,17 +79,55 @@ def usage_record(row, pricing):
     return key, stamp, tokens, cost
 
 
+def codex_record(row, previous, model, pricing):
+    if not isinstance(row, dict) or row.get('type') != 'event_msg':
+        return None, previous
+    event = row.get('payload')
+    if not isinstance(event, dict) or event.get('type') != 'token_count':
+        return None, previous
+    info = event.get('info')
+    usage = info.get('total_token_usage') if isinstance(info, dict) else None
+    total = count(usage.get('total_tokens')) if isinstance(usage, dict) else 0
+    if total <= previous:
+        return None, previous
+    timestamp = row.get('timestamp')
+    if not isinstance(timestamp, str):
+        return None, previous
+    dt = datetime.fromisoformat(timestamp.replace('Z', '+00:00'))
+    if dt.tzinfo is None:
+        return None, previous
+    identity = json.dumps([timestamp, usage, info.get('last_token_usage')], sort_keys=True)
+    key = 'codex:' + hashlib.sha256(identity.encode()).hexdigest()
+    last = info.get('last_token_usage')
+    delta = total - previous
+    cost = None
+    if isinstance(last, dict):
+        tokens = count(last.get('total_tokens'))
+        inputs = count(last.get('input_tokens'))
+        cached = count(last.get('cached_input_tokens'))
+        outputs = count(last.get('output_tokens'))
+        if not previous and tokens:
+            delta = tokens
+        if (model in pricing and tokens == delta == inputs + outputs and cached <= inputs
+                and not last.get('cache_write_input_tokens')):
+            cost = estimate_cost(model, {'input_tokens': inputs - cached,
+                                         'cache_read_input_tokens': cached,
+                                         'output_tokens': outputs}, pricing)
+    return (key, dt.timestamp(), delta, cost), total
+
+
 class ClaudeTokenUsage:
-    def __init__(self, roots=None, cache_path=None, *, clock=time.time, pricing_path=None):
+    def __init__(self, roots=None, cache_path=None, *, codex_roots=None, clock=time.time, pricing_path=None):
         config = Path(os.environ.get('CLAUDE_CONFIG_DIR', str(Path.home()/'.claude'))).expanduser()
         self.roots = list(roots) if roots is not None else [config/'projects', Path.home()/'.claude-swap-backup/sessions']
+        self.codex_roots = list(codex_roots) if codex_roots is not None else ([Path.home()/'.codex/sessions'] if roots is None else [])
         self.cache_path = Path(cache_path) if cache_path else Path.home()/'.cache/turzx/claude-token-usage.sqlite3'
         self.clock = clock
         self.pricing_path = Path(pricing_path) if pricing_path else Path(__file__).with_name('claude-token-pricing.json')
         self.lock = threading.RLock()
         self.last_refresh = None
-        self.data = {'status': 'loading', 'source': 'local_claude_code', 'timezone': 'Asia/Shanghai',
-                     'today': None, 'week': None, 'updated_at': None}
+        self.data = {'status': 'loading', 'source': 'local_claude_code_and_codex', 'timezone': 'Asia/Shanghai',
+                     'today': None, 'yesterday': None, 'week': None, 'last_week': None, 'month': None, 'updated_at': None}
 
     def refresh_if_due(self):
         now = self.clock()
@@ -108,11 +146,15 @@ class ClaudeTokenUsage:
     def collect(self, now):
         local = datetime.fromtimestamp(now, TIMEZONE)
         today = local.replace(hour=0, minute=0, second=0, microsecond=0)
+        yesterday = today - timedelta(days=1)
         week = today - timedelta(days=today.weekday())
+        last_week = week - timedelta(weeks=1)
+        month = today.replace(day=1)
+        earliest = min(month, last_week, yesterday)
         pricing_blob = self.pricing_path.read_bytes()
         pricing = json.loads(pricing_blob)['models']
         fingerprint = hashlib.sha256(pricing_blob).hexdigest()
-        scope = json.dumps([1, week.isoformat(), sorted(str(Path(root).resolve()) for root in self.roots)])
+        scope = json.dumps([3, sorted(str(Path(root).resolve()) for root in self.codex_roots), earliest.isoformat(), sorted(str(Path(root).resolve()) for root in self.roots)])
         self.cache_path.parent.mkdir(parents=True, exist_ok=True)
         db = sqlite3.connect(self.cache_path, timeout=3)
         self.cache_path.chmod(0o600)
@@ -120,18 +162,22 @@ class ClaudeTokenUsage:
             db.execute('PRAGMA journal_mode=WAL')
             db.executescript('''CREATE TABLE IF NOT EXISTS files(path TEXT PRIMARY KEY, inode INTEGER, size INTEGER, modified INTEGER, offset INTEGER);
 CREATE TABLE IF NOT EXISTS messages(path TEXT, key TEXT, at REAL, tokens INTEGER, cost REAL, PRIMARY KEY(path,key));
+CREATE TABLE IF NOT EXISTS codex_file_state(path TEXT PRIMARY KEY, total INTEGER, model TEXT);
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);''')
             db.execute('BEGIN IMMEDIATE')
             meta = dict(db.execute('SELECT key,value FROM meta'))
             if meta.get('pricing') != fingerprint or meta.get('scope') != scope:
+                db.execute('DELETE FROM codex_file_state')
                 db.execute('DELETE FROM files')
                 db.execute('DELETE FROM messages')
                 db.execute('INSERT OR REPLACE INTO meta VALUES (?,?)', ('pricing', fingerprint))
                 db.execute('INSERT OR REPLACE INTO meta VALUES (?,?)', ('scope', scope))
             known = {r[0]: r[1:] for r in db.execute('SELECT path,inode,size,modified,offset FROM files')}
             paths = set()
-            available = any(Path(root).is_dir() for root in self.roots)
-            for root in self.roots:
+            roots = [(root, False) for root in self.roots] + [(root, True) for root in self.codex_roots]
+            available = any(Path(root).is_dir() for root, _ in roots)
+            cursors = {path: (total, model) for path, total, model in db.execute('SELECT path,total,model FROM codex_file_state')}
+            for root, is_codex in roots:
                 for path in Path(root).rglob('*.jsonl'):
                     if path.is_symlink():
                         continue
@@ -139,7 +185,7 @@ CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);''')
                     name = str(path.resolve())
                     paths.add(name)
                     previous = known.get(name)
-                    if stat.st_mtime < week.timestamp():
+                    if stat.st_mtime < earliest.timestamp():
                         continue
                     if previous and previous[:3] == (stat.st_ino, stat.st_size, stat.st_mtime_ns):
                         continue
@@ -148,6 +194,7 @@ CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);''')
                                      or stat.st_size == previous[1] and stat.st_mtime_ns != previous[2]):
                         offset = 0
                         db.execute('DELETE FROM messages WHERE path=?', (name,))
+                    cumulative, model = cursors.get(name, (0, None)) if offset else (0, None)
                     with path.open('rb') as stream:
                         stream.seek(offset)
                         while True:
@@ -155,32 +202,59 @@ CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);''')
                             if not line or not line.endswith(b'\n'):
                                 break
                             offset = stream.tell()
-                            if b'"usage"' not in line or b'"assistant"' not in line:
-                                continue
                             try:
-                                record = usage_record(json.loads(line), pricing)
+                                if is_codex:
+                                    if b'"token_count"' not in line and b'"turn_context"' not in line:
+                                        continue
+                                    row = json.loads(line)
+                                    if isinstance(row, dict) and row.get('type') == 'turn_context':
+                                        payload = row.get('payload')
+                                        model = payload.get('model') if isinstance(payload, dict) else None
+                                        continue
+                                    record, cumulative = codex_record(row, cumulative, model, pricing)
+                                else:
+                                    if b'"usage"' not in line or b'"assistant"' not in line:
+                                        continue
+                                    record = usage_record(json.loads(line), pricing)
                             except (ValueError, TypeError, RecursionError):
                                 continue
-                            if record is None or record[1] < week.timestamp():
+                            if record is None or record[1] < earliest.timestamp():
                                 continue
                             key, stamp, tokens, cost = record
                             db.execute('''INSERT INTO messages VALUES (?,?,?,?,?) ON CONFLICT(path,key) DO UPDATE SET
 at=min(at,excluded.at),tokens=max(tokens,excluded.tokens),cost=CASE WHEN cost IS NULL OR excluded.cost IS NULL THEN NULL ELSE max(cost,excluded.cost) END''',
                                        (name,key,stamp,tokens,cost))
+                    if is_codex:
+                        db.execute('INSERT OR REPLACE INTO codex_file_state VALUES (?,?,?)', (name, cumulative, model))
                     db.execute('INSERT OR REPLACE INTO files VALUES (?,?,?,?,?)', (name,stat.st_ino,stat.st_size,stat.st_mtime_ns,offset))
             for missing in set(known)-paths:
                 db.execute('DELETE FROM messages WHERE path=?', (missing,))
                 db.execute('DELETE FROM files WHERE path=?', (missing,))
-            db.execute('DELETE FROM messages WHERE at<?', (week.timestamp(),))
-            def totals(start):
-                token_sum,cost_sum,missing,messages = db.execute('''SELECT sum(tokens),sum(cost),sum(cost IS NULL),count(*) FROM
-(SELECT key,min(at) AS stamp,max(tokens) AS tokens,CASE WHEN count(cost)<count(*) THEN NULL ELSE max(cost) END AS cost
-FROM messages GROUP BY key) WHERE stamp>=? AND stamp<=?''', (start.timestamp(),now)).fetchone()
-                return {'tokens': token_sum or 0, 'cost_usd': None if missing else round(cost_sum or 0,6),
-                        'unpriced_messages': missing or 0, 'messages':messages,'starts_at':start.isoformat()}
-            result = {'status':'ok' if available else 'unavailable','source':'local_claude_code', 'timezone':'Asia/Shanghai',
-                      'today':totals(today) if available else None,'week':totals(week) if available else None,
-                      'updated_at':now,'pricing_basis':'standard_api_tokens'}
+                db.execute('DELETE FROM codex_file_state WHERE path=?', (missing,))
+            db.execute('DELETE FROM messages WHERE at<?', (earliest.timestamp(),))
+            periods = {'today': today, 'yesterday': yesterday, 'week': week, 'last_week': last_week, 'month': month}
+            result = dict.fromkeys(periods)
+            if available:
+                rows = db.execute('''WITH periods(name, start, stop) AS (
+                    VALUES ('today', :today, NULL), ('yesterday', :yesterday, :today), ('week', :week, NULL),
+                           ('last_week', :last_week, :week), ('month', :month, NULL)
+                ), unique_messages AS (
+                    SELECT key LIKE 'codex:%' AS is_codex, min(at) AS stamp, max(tokens) AS tokens,
+                           CASE WHEN count(cost) = count(*) THEN max(cost) END AS cost
+                    FROM messages GROUP BY key
+                )
+                SELECT name, sum(tokens), sum(cost), count(tokens) - count(cost), count(tokens),
+                       sum(CASE WHEN is_codex THEN tokens ELSE 0 END)
+                FROM periods LEFT JOIN unique_messages
+                ON stamp >= start AND stamp <= :now AND (stop IS NULL OR stamp < stop)
+                GROUP BY name''', {**{k: v.timestamp() for k, v in periods.items()}, 'now': now})
+                for name, tokens, cost, missing, messages, codex in rows:
+                    result[name] = {'tokens': tokens or 0, 'cost_usd': None if missing else round(cost or 0, 6),
+                                    'claude_tokens': (tokens or 0) - codex, 'codex_tokens': codex,
+                                    'unpriced_messages': missing, 'messages': messages,
+                                    'starts_at': periods[name].isoformat()}
+            result.update(status='ok' if available else 'unavailable', source='local_claude_code_and_codex',
+                          timezone='Asia/Shanghai', updated_at=now, pricing_basis='standard_api_tokens')
             db.commit()
             return result
         finally:

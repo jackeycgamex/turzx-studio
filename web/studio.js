@@ -10,8 +10,8 @@
     return ['ok','live'].includes(data.status)?'账号额度已同步':'等待账号数据';
   }
   const pages = [
-    {id:'claude',title:'Claude 订阅',en:'CLAUDE',desc:'当前账号的真实额度，与桌边的 Claude 相伴。',hint:'显示当前账号的 5h、7d 和 Fable 已使用比例，重置时间缺失时留空。',path:'M12 2v20M2 12h20M5 5l14 14M5 19 19 5'},
-    {id:'cswap',title:'Claude 多账号',en:'ACCOUNTS',desc:'1–5 个账号同页展示已使用额度与重置倒计时。',hint:'每个账号显示 5h、7d 和 Fable 的已使用比例及重置倒计时。',path:'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 17h7m-3-3 3 3-3 3'},
+    {id:'claude',title:'Claude 订阅',en:'CLAUDE',desc:'当前账号的额度和重置倒计时。',hint:'重置时间缺失时留空。',path:'M12 2v20M2 12h20M5 5l14 14M5 19 19 5'},
+    {id:'cswap',title:'Claude 额度',en:'USAGE',desc:'查看所有账号的额度和重置倒计时。',hint:'账号增减时自动调整布局。超过 5 个账号时自动轮播。',path:'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 17h7m-3-3 3 3-3 3'},
     {id:'openai',title:'OpenAI 订阅',en:'SUBSCRIPTION',desc:'ChatGPT 功能额度、共享额度与真实续费状态。',hint:'ChatGPT 深度研究、图像额度与 Work/Codex 共享额度分别展示。读取实际账期和续费时间，不推算未提供的限额或扣款。',path:'M4 4h16v16H4zM8 9h8M8 13h5M8 17h8'},
     {id:'system',title:'性能脉搏',en:'SYSTEM',desc:'看见电脑此刻的工作状态。',hint:'数据来自当前电脑。无法读取的传感器保留为「未接入」。',path:'M4 4h16v16H4zM8 1v3m4-3v3m4-3v3M8 20v3m4-3v3m4-3v3M1 8h3m-3 4h3m-3 4h3m16-8h3m-3 4h3m-3 4h3M8 8h8v8H8z'},
     {id:'network',title:'网络航道',en:'NETWORK',desc:'上传、下载，流动一目了然。',hint:'曲线只记录实际流量。网卡活跃不代表所有网站或代理服务都可达。',path:'M7 3v16m-4-4 4 4 4-4M17 21V5m-4 4 4-4 4 4'},
