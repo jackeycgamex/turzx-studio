@@ -57,3 +57,5 @@ node tests/test_account_app_parity.cjs
 图标矢量源文件为 `web/assets/account-panel.svg`。macOS 图标为 `macos/AccountPanel.icns`，原始 PNG 为 `macos/AccountPanel.png`。构建脚本自动复制图标并设置 `CFBundleIconFile`。
 
 2026-11-17 构建号 6 同步今日与本周 token / 等价美元汇总，并移除标题中的账号数量。美元四舍五入为整数，不显示千位逗号、小数部分或近似符号。安装包包含统计模块和价格快照，数据口径见 [Claude 使用统计](claude-cswap.md#今日与本周-token)。更新后须重建并替换已安装 App。
+
+2026-12-30 更新：当前页面只显示今日、昨日、本周、上周和本月的 Token 数量，并提供 Token 明细弹窗，不再显示等价美元。API 仍保留 cost_usd 字段。统计口径见 [Claude 使用统计](claude-cswap.md#token-用量)。已安装的旧版 App 仍是构建时的副本，须重建并替换后才会应用此变更。

@@ -21,8 +21,10 @@ const base=process.env.ACCOUNT_APP_URL||'http://127.0.0.1:8766';
         assert(box.width>=44&&box.height>=44);
       }
       assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth||document.documentElement.scrollHeight>innerHeight),false);
-      assert.equal(await page.locator('.claude-token-amount strong').allTextContents().then(x=>x.join(',')),'2.4B,3.4B');
-      assert.deepEqual(await page.locator('.claude-token-cost').allTextContents(),['$900','$1393']);
+      assert.equal(await page.locator('.claude-token-amount').allTextContents().then(x=>x.join(',')),'2.4B,—,3.4B,—,—');
+      assert.deepEqual(await page.locator('.claude-token-label').allTextContents(),['今日 Token','昨日 Token','本周 Token','上周 Token','本月 Token']);
+      assert.equal(await page.locator('.claude-token-cost').count(),0);
+      assert.doesNotMatch(await page.locator('.claude-token-summary').evaluate(e=>e.outerHTML),/claude-token-cost|cost_usd|≈|[\$]|USD|美元|美金|金额|价格|折算/i);
       assert(!/\d+\s*个/.test(await page.locator('.claude-head').innerText()));
       await page.screenshot({path:`runtime/account-app-validation/${w}x${h}.png`});
     }
