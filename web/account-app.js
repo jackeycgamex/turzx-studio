@@ -21,7 +21,7 @@
     root.querySelectorAll('.account-card').forEach((card,i)=>{
       const account=visible[i], button=document.createElement('button');
       button.className='account-hit';button.type='button';button.dataset.accountId=account.id;
-      button.setAttribute('aria-label',`切换到${card.querySelector('h2').textContent}`);
+      const name=(account.label||('账号 '+(i+1))).replace(/^Account ([0-9]+)$/,'账号 $1');button.setAttribute('aria-label','切换到'+name);
       button.setAttribute('aria-pressed',String(account.id===state.claude.active_account_id));
       button.disabled=busy||state.busy||offline||!!state.claude.stale||!token;
       if(account.id===pending)card.classList.add('switch-pending');
