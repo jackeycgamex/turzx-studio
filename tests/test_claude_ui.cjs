@@ -68,10 +68,15 @@ for(const [value,expected] of [[0,'0.0K'],[846,'0.8K'],[1550,'1.6K'],[1234567,'1
 for(const value of [null,undefined,'123',NaN,Infinity,-1])assert.equal(formatTokens(value),'—');
 const withTokens={...data,token_usage:{status:'ok',updated_at:now,today:{tokens:2362441260,cost_usd:899.53285},week:{tokens:3428385686,cost_usd:1392.562672}}};
 const summary=overview(withTokens);
-assert.doesNotMatch(summary,/≈/);
-assert.match(summary,/今日 Token/);assert.match(summary,/本周 Token/);
-for(const value of ['2.4B','3.4B','$900','$1393'])assert.ok(summary.includes(value));
+for(const [html,expected] of [
+ [summary,'今日 Token 2.4B 本周 Token 3.4B'],
+ [overview({token_usage:{today:{tokens:1234,cost_usd:null},week:{tokens:0}}}),'今日 Token 1.2K 本周 Token 0.0K'],
+ [overview({token_usage:{today:{tokens:1234},week:null}}),'今日 Token 1.2K 本周 Token —'],
+]){
+ assert.doesNotMatch(html,/claude-token-cost|cost_usd|≈|\$|USD|美元|美金|金额|价格|折算|NaN|undefined/i);
+ const header=html.match(/<header\b[^>]*>(.*?)<\/header>/s)[1];
+ assert.equal(header.replace(/<[^>]*>/g,' ').replace(/\s+/g,' ').trim(),'Claude 多账号 '+expected);
+}
 assert.doesNotMatch(single(withTokens),/claude-token-summary/);
 for(const rendered of [summary,many,overview({})])assert.doesNotMatch(rendered.replace(/<[^>]*>/g,''),/\d+\s*个/);
-assert.doesNotMatch(overview({token_usage:{today:{tokens:1234,cost_usd:null},week:null}}),/\$0|NaN|undefined/);
-console.log('Token summary passed: daily/weekly amounts, K/M/B/T with one decimal, missing data and no account count.');
+console.log('Token summary passed: daily/weekly counts, K/M/B/T, missing data, no cost or account count.');

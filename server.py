@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import argparse
-from collections import deque
 import copy
 import io
 import json
@@ -10,26 +9,34 @@ import logging
 import math
 import mimetypes
 import os
-from pathlib import Path
 import secrets
 import shutil
 import subprocess
 import tempfile
 import threading
 import time
+from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
 from PIL import Image
+
+from animation_state import AnimationState
+from claude_subscription import ClaudeMonitor
+from panel_calibration import (
+    DEFAULT_CALIBRATION,
+    prepare_panel_image,
+    validate_calibration,
+)
+from subscription import SubscriptionMonitor
 from telemetry import Telemetry
+
 if os.name == "nt":
     from turzx_usb import TurzxWinUSB, enumerate_device_paths
 else:
-    from turzx_libusb import TurzxLibUSB as TurzxWinUSB, enumerate_device_paths
-from animation_state import AnimationState
-from subscription import SubscriptionMonitor
-from claude_subscription import ClaudeMonitor
-from panel_calibration import DEFAULT_CALIBRATION, validate_calibration, prepare_panel_image
+    from turzx_libusb import TurzxLibUSB as TurzxWinUSB
+    from turzx_libusb import enumerate_device_paths
 
 ROOT = Path(__file__).resolve().parent
 WEB = ROOT / "web"
@@ -264,7 +271,6 @@ class Studio:
                 return
             self.reconnect_at = time.monotonic() + 2
             try:
-                # SetupAPI enumeration does not open or write to the device.
                 paths = enumerate_device_paths()
                 if len(paths) != 1:
                     with self.state_lock:
@@ -275,7 +281,7 @@ class Studio:
             except Exception as exc:
                 with self.state_lock:
                     self.state["error"] = str(exc)
-                LOG.warning("Display reconnect failed; retrying with backoff: %s", exc)
+                LOG.warning("Display reconnect failed; retrying with backoff", exc_info=True)
             # A renderer launch alone does not prove recovery. Only a successful
             # physical frame resets backoff, preventing a render/crash hot loop.
             with self.state_lock:
@@ -334,16 +340,16 @@ class Studio:
             if expected_session is not None and expected_session != self.session_id:
                 return
             with self.state_lock:
-                self.state["streaming"] = False
-            proc = self.renderer
-            if proc:
-                # Renderer polls state and exits, closing its own Chromium first.
-                try:
-                    proc.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    # Terminate only our own process tree, never unrelated browsers.
-                    import psutil
+                self.state.update(streaming=False, connected=False)
+            proc, self.renderer = self.renderer, None
+            try:
+                if proc is not None:
+                    # Renderer polls state and exits, closing its own Chromium first.
                     try:
+                        proc.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        # Terminate only our own process tree, never unrelated browsers.
+                        import psutil
                         parent = psutil.Process(proc.pid)
                         children = parent.children(recursive=True)
                         for child in reversed(children):
@@ -353,18 +359,23 @@ class Studio:
                                 pass
                         parent.terminate()
                         psutil.wait_procs(children+[parent], timeout=2)
-                    except psutil.Error:
-                        pass
-                self.renderer = None
-            if self.renderer_log:
-                self.renderer_log.close()
+            except Exception:
+                LOG.warning("Renderer cleanup failed", exc_info=True)
+            try:
+                if self.renderer_log is not None:
+                    self.renderer_log.close()
+            except Exception:
+                LOG.warning("Renderer log cleanup failed", exc_info=True)
+            finally:
                 self.renderer_log = None
             with self.io_lock:
-                if self.device:
-                    self.device.close()
+                try:
+                    if self.device is not None:
+                        self.device.close()
+                except Exception:
+                    LOG.warning("USB cleanup failed", exc_info=True)
+                finally:
                     self.device = None
-            with self.state_lock:
-                self.state["connected"] = False
             if remember:
                 self._remember_streaming(False)
             LOG.info("Display session stopped; last frame retained")
@@ -373,7 +384,7 @@ class Studio:
         with self.state_lock:
             if expected_session != self.session_id or not self.state["streaming"]:
                 return
-            self.state.update(error=message, streaming=False)
+            self.state.update(error=message, streaming=False, connected=False)
         LOG.error("Session failure: %s", message)
         # Never wait for the renderer from a request it is waiting on.
         threading.Thread(target=self.stop, args=(expected_session,), daemon=True).start()
@@ -429,9 +440,13 @@ class Studio:
                 raise ValueError("便签最长 160 字。")
         if "brightness" in changes:
             with self.io_lock:
-                if not self.device:
+                if not self.device or not self.state["streaming"]:
                     raise ValueError("请先开始推送，再调整亮度。")
-                self.device.brightness(changes["brightness"])
+                try:
+                    self.device.brightness(changes["brightness"])
+                except Exception as exc:
+                    self.fail(str(exc), self.session_id)
+                    raise
         with self.state_lock:
             if any(key in changes for key in DISPLAY_PREFERENCES):
                 # Persist before publishing the state; a failed write must not
@@ -634,6 +649,7 @@ class Handler(BaseHTTPRequestHandler):
                 except SessionPaused as exc:
                     return self.send(409, {"error": str(exc), "cancelled": True})
                 except Exception as exc:
+                    LOG.debug("Frame processing failed", exc_info=True)
                     self.app.fail(str(exc), generation)
                     return self.send(503, {"error": str(exc)})
             if route == "/api/control":

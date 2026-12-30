@@ -1,10 +1,11 @@
 """Transport safety checks with a fake device; no hardware required."""
+import threading
 import unittest
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from turzx_libusb import TurzxLibUSB, enumerate_device_paths
-from turzx_usb import TurzxUSBError
+from turzx_usb import HANDLE, TurzxUSBError, TurzxWinUSB
 
 
 class USBError(Exception):
@@ -119,6 +120,31 @@ class TransportTests(unittest.TestCase):
             panel.sync()
         self.assertEqual(self.device.writes, [])
         self.assertEqual(len(self.releases), 1)
+
+    def test_unplug_releases_resources_even_if_both_cleanup_calls_fail(self):
+        panel = TurzxLibUSB()
+        panel._util.release_interface = Mock(side_effect=USBError(19, 'No such device'))
+        panel._util.dispose_resources = Mock(side_effect=OSError(5, 'Input/Output Error'))
+        panel.close()
+        panel.close()
+        panel._util.release_interface.assert_called_once_with(self.device, 0)
+        panel._util.dispose_resources.assert_called_once_with(self.device)
+        with self.assertRaisesRegex(TurzxUSBError, 'closed'):
+            panel.sync()
+
+    def test_failed_winusb_free_still_closes_file_once(self):
+        panel = TurzxWinUSB.__new__(TurzxWinUSB)
+        panel._lock = threading.RLock()
+        panel._handle, panel._file = HANDLE(1), 2
+        panel._api = Mock()
+        panel._api.usb.WinUsb_Free.side_effect = OSError(19, 'No such device')
+        panel._api.kernel.CloseHandle.side_effect = OSError(5, 'Input/Output Error')
+        panel.close()
+        panel.close()
+        panel._api.usb.WinUsb_Free.assert_called_once()
+        panel._api.kernel.CloseHandle.assert_called_once_with(2)
+        with self.assertRaisesRegex(TurzxUSBError, 'closed'):
+            panel.sync()
 
     def test_malformed_ack_faults(self):
         self.device.replies = [b'\0\xc8']

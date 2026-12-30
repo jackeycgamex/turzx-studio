@@ -7,19 +7,26 @@ selects its only advertised configuration; an existing configuration is kept.
 from __future__ import annotations
 
 import ctypes.util
-from pathlib import Path
 import threading
 import time
+from contextlib import suppress
+from pathlib import Path
 
-from turzx_usb import (TurzxWinUSB, TurzxUSBError, build_command, validate_ack,
-                       TIMEOUT_MS, PACKET_SIZE)
+from turzx_usb import (
+    PACKET_SIZE,
+    TIMEOUT_MS,
+    TurzxUSBError,
+    TurzxWinUSB,
+    build_command,
+    validate_ack,
+)
 
 
 def _usb_modules():
     try:
+        import usb.backend.libusb1
         import usb.core
         import usb.util
-        import usb.backend.libusb1
     except ImportError as exc:
         raise TurzxUSBError("PyUSB is missing. Install this project's requirements.txt.") from exc
     def find_library(name):
@@ -153,8 +160,8 @@ class TurzxLibUSB(TurzxWinUSB):
             self._device, self._claimed = None, False
             if device is None:
                 return
-            try:
-                if claimed:
+            if claimed:
+                with suppress(Exception):
                     self._util.release_interface(device, 0)
-            finally:
+            with suppress(Exception):
                 self._util.dispose_resources(device)
