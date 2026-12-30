@@ -443,21 +443,18 @@
   line-height: 26px;
 }
 
-.claude-token-amount strong {
+strong.claude-token-amount {
   font-size: 20px;
   font-weight: 600;
   color: var(--cl-accent);
 }
-
-.claude-token-cost { font-size: 15px; color: var(--cl-muted); }
 
 @media (max-aspect-ratio: 1/1) {
   .claude-head { flex-wrap: wrap; }
   .claude-token-summary { gap: 16px; }
   .claude-token-period { padding-left: 12px; }
   .claude-token-amount { gap: 7px; }
-  .claude-token-amount strong { font-size: 18px; }
-  .claude-token-cost { font-size: 14px; }
+  strong.claude-token-amount { font-size: 18px; }
 }
 
 .claude-token-summary { grid-template-columns: repeat(6, max-content); align-items: center; }

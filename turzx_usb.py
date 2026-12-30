@@ -13,15 +13,15 @@ from __future__ import annotations
 
 import copy
 import ctypes as C
-from datetime import datetime
-from io import BytesIO
 import math
 import os
 import struct
 import threading
 import time
 import uuid
-
+from contextlib import suppress
+from datetime import datetime
+from io import BytesIO
 
 DEVICE_INTERFACE_GUID = "88bae032-5a81-49f0-bc3d-a4ff138216d6"
 PACKET_SIZE = 512
@@ -392,12 +392,14 @@ class TurzxWinUSB:
     def close(self):
         """Release only this process's handles; do not reset or blank the panel."""
         with self._lock:
-            if self._handle.value:
-                self._api.usb.WinUsb_Free(self._handle)
-                self._handle = HANDLE()
-            if self._file not in (None, INVALID_HANDLE_VALUE):
-                self._api.kernel.CloseHandle(self._file)
-                self._file = None
+            handle, self._handle = self._handle, HANDLE()
+            file, self._file = self._file, None
+            if handle.value:
+                with suppress(OSError):
+                    self._api.usb.WinUsb_Free(handle)
+            if file not in (None, INVALID_HANDLE_VALUE):
+                with suppress(OSError):
+                    self._api.kernel.CloseHandle(file)
 
     def __enter__(self):
         self._ensure_open()

@@ -44,7 +44,7 @@
     const deviceChip=$('device-connection'),outputChip=$('output-connection');
     deviceChip.className='connection '+(connected?'online':'');deviceChip.querySelector('span').textContent=connected?'设备已连接':'设备待连接';
     outputChip.className='connection '+(streaming?'active':state.error?'error':'');outputChip.querySelector('span').textContent=streaming?'输出进行中':state.error&&state.resume_streaming?'输出重连中':'输出已停止';
-    $('start-button').disabled=streaming||busy;$('start-button').textContent=streaming?'正在投屏':'开始投屏';$('stop-button').disabled=!streaming&&!connected||busy;
+    $('start-button').disabled=streaming||busy;$('start-button').textContent=streaming?'正在投屏':'开始投屏';$('stop-button').disabled=busy||!(streaming||connected||state.resume_streaming);
     $('output-summary').textContent=state.error?'上次输出遇到问题，请查看下方提示。':streaming?'当前画面正在发送到 USB 副屏。':'浏览器预览可用。开始后发送到实体屏。';
     $('preview-status').textContent=streaming?(finite(state.stats?.effective_fps)?`实际发送 ${state.stats.effective_fps.toFixed(2)} fps`:'正在测量发送速度'):'浏览器预览';
     $('brightness').disabled=!connected||busy;$('brightness').title=connected?'调整实体屏亮度':'开始投屏后可调整亮度';

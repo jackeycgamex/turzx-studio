@@ -8,7 +8,7 @@ const {chromium}=require('playwright');const assert=require('node:assert/strict'
  const p=await b.newPage({viewport:{width,height:1000}});p.on('pageerror',e=>errors.push(e.message));
  await p.route('**/api/**',async route=>{const url=new URL(route.request().url());if(url.pathname==='/api/control'){
  const patch=route.request().postDataJSON();requests.push(patch);if(release)await new Promise(r=>release=r);if(fail){await route.fulfill({status:500,json:{error:'测试失败提示'}});return;}
- if(patch.action==='start')state.streaming=true;if(patch.action==='stop')state.streaming=false;
+ if(patch.action==='start')state.streaming=true;if(patch.action==='stop')state.streaming=state.resume_streaming=false;
  if(patch.action==='focus_start')state.focus.running=true;if(patch.action==='focus_pause')state.focus.running=false;if(patch.action==='focus_reset')state.focus={duration:1500,remaining:1500,running:false};
  state={...state,...patch,animation:{...state.animation,...patch.animation}};delete state.action;await route.fulfill({json:state});
  }else if(url.pathname==='/api/state'){await route.fulfill({status:offline?503:200,json:offline?{error:'offline'}:state});}else if(url.pathname==='/api/metrics')await route.fulfill({json:metrics});else if(url.pathname==='/api/info')await route.fulfill({json:info});else await route.abort();});
@@ -41,6 +41,11 @@ const {chromium}=require('playwright');const assert=require('node:assert/strict'
  offline=true;await p.waitForSelector('#service-banner:not([hidden])');assert.equal(await p.locator('#start-button').isDisabled(),true);await p.screenshot({path:`runtime/designer-verification/console-disconnected-${width}.png`,fullPage:true});offline=false;await p.click('#service-retry');await p.waitForSelector('#connection.online');assert.equal(await p.locator('#service-banner').isVisible(),false);
  assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
  if(width<768){await tab('display');await p.locator('[data-tab="display"]').focus();await p.keyboard.press('ArrowRight');assert.equal(await p.locator('[data-tab="scene"]').getAttribute('aria-selected'),'true');assert.equal(state.page,'cswap');}
+ state={...state,connected:false,streaming:false,resume_streaming:true,error:'等待副屏重新连接'};
+ await p.waitForSelector('#output-connection.error');
+ assert.equal(await p.locator('#stop-button').isEnabled(),true);
+ await p.click('#stop-button');await last({action:'stop'});
+ assert.equal(await p.locator('#stop-button').isDisabled(),true);
  await p.close();
  }
  assert.deepEqual(errors,[]);await b.close();fs.writeFileSync('runtime/designer-verification/console-report.json',JSON.stringify({assertedPayloads:count,pageErrors:errors,widths:[1440,390]},null,2));console.log('Console passed:',count,'payload checks; dirty note, save failure, busy, reconnect, tabs, device links and portrait preview.');

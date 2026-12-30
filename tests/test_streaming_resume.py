@@ -1,15 +1,21 @@
 """Lifecycle tests without USB hardware, browsers or account access."""
-import json
 import io
-from pathlib import Path
+import json
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from pathlib import Path
+from threading import Thread
+from unittest.mock import Mock, patch
+
 from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from server import Studio, load_display_preferences, SessionPaused
+from server import Handler, SessionPaused, Studio, load_display_preferences
+
+
+class USBError(OSError):
+    pass
 
 
 class StreamingResumeTests(unittest.TestCase):
@@ -92,9 +98,8 @@ class StreamingResumeTests(unittest.TestCase):
         app = self.create()
         before = dict(app.motion.settings)
         note = app.state['note']
-        with patch('server.os.replace', side_effect=OSError('disk full')):
-            with self.assertRaises(OSError):
-                app.control({'animation': {'preset': 'stars'}, 'note': 'not saved'})
+        with patch('server.os.replace', side_effect=OSError('disk full')), self.assertRaises(OSError):
+            app.control({'animation': {'preset': 'stars'}, 'note': 'not saved'})
         self.assertEqual(app.motion.settings, before)
         self.assertEqual(app.state['note'], note)
 
@@ -239,6 +244,81 @@ class StreamingResumeTests(unittest.TestCase):
         app.stop(expected_session=old_session)
         self.assertTrue(app.state['streaming'])
         self.assertIsNotNone(app.device)
+
+    def test_unplug_during_frame_clears_session_and_replug_resumes(self):
+        app = self.create()
+        app.start()
+        old_session = app.session_id
+        old = app.device
+        old.draw_png.side_effect = USBError(5, 'Input/Output Error')
+        old.close.side_effect = USBError(19, 'No such device')
+        body = io.BytesIO()
+        Image.new('RGB', (1280, 720)).save(body, 'PNG')
+        request = Mock(app=app, path='/api/frame', rfile=io.BytesIO(body.getvalue()),
+                       headers={'Content-Length': str(body.tell()), 'X-Renderer-Token': app.token})
+        cleanup = []
+        def start_thread(**kwargs):
+            thread = Thread(**kwargs)
+            cleanup.append(thread)
+            return thread
+
+        self.Thread.side_effect = start_thread
+        with self.assertLogs('turzx', level='WARNING'):
+            Handler.do_POST(request)
+            self.assertEqual(len(cleanup), 1)
+            cleanup[0].join(timeout=2)
+            self.assertFalse(cleanup[0].is_alive())
+        self.assertEqual(request.send.call_args.args[0], 503)
+        self.assertIn('Errno 5', app.state['error'])
+        self.assertFalse(app.state['connected'])
+        self.assertFalse(app.state['streaming'])
+        self.assertIsNone(app.device)
+        self.assertTrue(app.state['resume_streaming'])
+        self.enumerate_device_paths.return_value = []
+        with patch('server.time.monotonic', return_value=100):
+            app.try_resume_streaming()
+        self.assertFalse(app.state['connected'])
+        self.enumerate_device_paths.return_value = ['replugged']
+        new = self.TurzxWinUSB.return_value = Mock()
+        new.descriptor_info.return_value = {}
+        with patch('server.time.monotonic', return_value=102):
+            app.try_resume_streaming()
+        app.stop(old_session)
+        self.assertIs(app.device, new)
+        self.assertTrue(app.state['connected'])
+        self.assertTrue(app.state['streaming'])
+        self.assertIsNone(app.state['error'])
+        old.close.assert_called_once()
+        new.draw_png.return_value = b'ack'
+        app.frame(body.getvalue(), 270, app.session_id)
+        new.draw_png.assert_called_once()
+
+    def test_renderer_cleanup_failures_do_not_block_manual_stop(self):
+        app = self.create()
+        app.start()
+        app.renderer.wait.side_effect = OSError('wait failed')
+        self.addCleanup(app.renderer_log.close)
+        with patch.object(app.renderer_log, 'close', side_effect=OSError('flush failed')), \
+                self.assertLogs('turzx', level='WARNING'):
+            app.control({'action': 'stop'})
+        self.assertIsNone(app.renderer)
+        self.assertIsNone(app.renderer_log)
+        self.TurzxWinUSB.return_value.close.assert_called_once()
+        self.assertFalse(app.state['connected'])
+        self.assertFalse(load_display_preferences(self.path)['resume_streaming'])
+
+    def test_brightness_transfer_failure_allows_reconnect(self):
+        app = self.create()
+        app.start()
+        app.device.brightness.side_effect = USBError(5, 'Input/Output Error')
+        with self.assertRaises(USBError), self.assertLogs('turzx', level='ERROR'):
+            app.control({'brightness': 45})
+        self.assertFalse(app.state['streaming'])
+        self.assertFalse(app.state['connected'])
+        self.assertIsNone(app.state['brightness'])
+        app.try_resume_streaming()
+        self.assertTrue(app.state['streaming'])
+        self.assertEqual(self.TurzxWinUSB.call_count, 2)
 
     def test_repeated_connect_errors_back_off_and_stop_cancels_retries(self):
         app = self.create(True)

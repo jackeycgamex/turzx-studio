@@ -103,8 +103,10 @@ const withTokens={...data,token_usage:{status:'ok',updated_at:now,today:{tokens:
 const summary=overview(withTokens);
 assert.doesNotMatch(summary,/≈/);
 assert.match(summary,/今日 Token/);assert.match(summary,/昨日 Token/);assert.ok(summary.indexOf('今日 Token')<summary.indexOf('昨日 Token')&&summary.indexOf('昨日 Token')<summary.indexOf('本周 Token'));assert.match(summary,/<th scope="row">昨日<\/th><td>[^<]*<\/td><td>[^<]*<\/td><td>1\.9B<\/td>/);assert.match(summary,/本周 Token/);assert.match(summary,/上周 Token/);assert.match(summary,/本月 Token/);
-for(const value of ['2.4B','1.9B','3.4B','5.4B','12.8B','$900','$765','$1393','$2500','$12346'])assert.ok(summary.includes(value));
+for(const value of ['2.4B','1.9B','3.4B','5.4B','12.8B'])assert.ok(summary.includes(value));
+assert.match(summary,/token-detail-trigger/);assert.match(summary,/<b>Token 明细<\/b>/);
+for(const name of ['今日','昨日','本周','上周','本月'])assert.match(summary,new RegExp('<th scope="row">'+name+'</th>'));
+for(const html of [summary,overview({token_usage:{today:{tokens:1234,cost_usd:null},week:{tokens:0}}}),overview({token_usage:{today:{tokens:1234},week:null}})])assert.doesNotMatch(html,/claude-token-cost|cost_usd|≈|\$|USD|美元|美金|金额|价格|折算|NaN|undefined/i);
 assert.doesNotMatch(single(withTokens),/claude-token-summary/);
 for(const rendered of [summary,many,overview({})])assert.doesNotMatch(rendered.replace(/<[^>]*>/g,''),/\d+\s*个/);
-assert.doesNotMatch(overview({token_usage:{today:{tokens:1234,cost_usd:null},week:null}}),/\$0|NaN|undefined/);
-console.log('Token summary passed: daily/weekly amounts, K/M/B/T with one decimal, missing data and no account count.');
+console.log('Token summary passed: daily/weekly counts, K/M/B/T, missing data, no cost or account count.');

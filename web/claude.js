@@ -20,7 +20,7 @@
     const details = `<button type="button" class="token-detail-trigger" aria-haspopup="dialog" aria-label="查看 Token 明细">明细</button><template><form method="dialog"><header><b>Token 明细</b><button aria-label="关闭明细">关闭</button></header><table><thead><tr><th>时段</th><th>Claude</th><th>Codex</th><th>合计</th></tr></thead><tbody>${rows}</tbody></table></form></template>`;
     const updated=finite(usage?.updated_at)?new Date(usage.updated_at*1000).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai'}):'';
     const freshness=usage?.status==='ok'?'': '；统计暂未更新';
-    return `<div class="claude-token-summary" aria-label="本机 Claude + Codex 使用统计" title="本机 Claude + Codex 使用记录；含输入、输出与缓存；UTC+8，自然周从周一开始，本月从 1 日开始；金额按标准 API token 价格折算，含未定价记录时显示 —${updated?`；统计时间 ${safe(updated)}`:''}${freshness}">${groups.map(([name,row])=>`<div class="claude-token-period"><span class="claude-token-label">${name} Token</span><div class="claude-token-amount"><strong>${formatTokens(row?.tokens)}</strong><span class="claude-token-cost">${finite(row?.cost_usd)&&row.cost_usd>=0?'$'+row.cost_usd.toLocaleString('en-US',{useGrouping:false,maximumFractionDigits:0}):'—'}</span></div></div>`).join('')}${details}</div>`;
+    return `<div class="claude-token-summary" aria-label="本机 Claude + Codex 使用统计" title="本机 Claude + Codex 使用记录；含输入、输出与缓存；UTC+8，自然周从周一开始，本月从 1 日开始${updated?`；统计时间 ${safe(updated)}`:''}${freshness}">${groups.map(([name,row])=>`<div class="claude-token-period"><span class="claude-token-label">${name} Token</span><strong class="claude-token-amount">${formatTokens(row?.tokens)}</strong></div>`).join('')}${details}</div>`;
   }
   if (typeof document !== 'undefined') document.addEventListener('click', event => {
     const trigger = event.target.closest('.token-detail-trigger');
