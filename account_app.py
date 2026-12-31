@@ -5,18 +5,20 @@ import argparse
 import json
 import mimetypes
 import os
-from pathlib import Path
 import re
 import secrets
 import shutil
 import subprocess
 import threading
 import time
+from http.client import HTTPException
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import urlsplit, unquote
-from urllib.request import build_opener, HTTPRedirectHandler
+from pathlib import Path
+from urllib.parse import unquote, urlsplit
+from urllib.request import HTTPRedirectHandler, build_opener
 
 from claude_subscription import ClaudeMonitor
+from realtime_agents import INTERVAL, RealtimeAgents, current_snapshot
 
 ROOT = Path(__file__).resolve().parent
 WEB = ROOT / "web"
@@ -47,25 +49,46 @@ class AccountApp:
         self.confirmed = None
         self.style = dict(DEFAULT_STYLE)
         self.stopping = threading.Event()
+        self.realtime = {"status": "loading", "updated_at": None, "peaks": {}}
+        self.local_agents = None
+
+    def sync_once(self):
+        try:
+            with build_opener(NoRedirect).open("http://127.0.0.1:8765/api/state", timeout=2) as response:
+                data = json.loads(response.read(512*1024))
+        except (OSError, HTTPException, ValueError, TypeError):
+            data = None
+        remote = None
+        if isinstance(data, dict):
+            style = dict(DEFAULT_STYLE)
+            if data.get("claude_background") in ("stand", "thought", "greeting", "floral", "celestial", "atelier", "botanical", "glasswave", "paperland", "none"):
+                style["claude_background"] = data["claude_background"]
+            for key, low, high in (("image_brightness", 80, 140), ("image_saturation", 50, 120), ("image_fade", 0, 50)):
+                value = data.get(key)
+                if type(value) is int and low <= value <= high:
+                    style[key] = value
+            with self.lock:
+                self.style = style
+            remote = data.get("realtime_agents")
+        if self.stopping.is_set():
+            return
+        if isinstance(remote, dict):
+            self.local_agents = None
+            stats = remote
+        else:
+            if self.local_agents is None:
+                path = Path.home()/"Library/Application Support/Claude 账号面板/agent-peaks.json"
+                self.local_agents = RealtimeAgents(path)
+            self.local_agents.sample()
+            stats = self.local_agents.snapshot()
+        with self.lock:
+            self.realtime = stats
 
     def sync_style(self):
-        """Read the running screen's appearance; never control its USB session."""
         while not self.stopping.is_set():
-            try:
-                with build_opener(NoRedirect).open("http://127.0.0.1:8765/api/state", timeout=2) as response:
-                    data = json.loads(response.read(512*1024))
-                style = dict(DEFAULT_STYLE)
-                if data.get("claude_background") in ("stand", "thought", "greeting", "floral", "celestial", "atelier", "botanical", "glasswave", "paperland", "none"):
-                    style["claude_background"] = data["claude_background"]
-                for key, low, high in (("image_brightness", 80, 140), ("image_saturation", 50, 120), ("image_fade", 0, 50)):
-                    value = data.get(key)
-                    if type(value) is int and low <= value <= high:
-                        style[key] = value
-                with self.lock:
-                    self.style = style
-            except (OSError, ValueError, TypeError):
-                pass
-            self.stopping.wait(3)
+            start = time.monotonic()
+            self.sync_once()
+            self.stopping.wait(max(0, INTERVAL - (time.monotonic() - start)))
 
     def snapshot(self):
         data = self.monitor.snapshot()
@@ -83,7 +106,9 @@ class AccountApp:
                 else:
                     self.confirmed = None
             style = dict(self.style)
-        return {"claude": data, "style": style, "busy": self.switch_lock.locked()}
+            stats = current_snapshot(self.realtime, time.time())
+        return {"claude": data, "style": style, "busy": self.switch_lock.locked(),
+                "realtime_agents": stats}
 
     def switch(self, body):
         if not isinstance(body, dict) or set(body) != {"account_id"}:
@@ -102,7 +127,7 @@ class AccountApp:
             try:
                 result = subprocess.run([self.command, "switch", account_id, "--json"],
                                         stdin=subprocess.DEVNULL, capture_output=True,
-                                        text=True, timeout=45)
+                                        text=True, timeout=45, check=False)
             except subprocess.TimeoutExpired:
                 self.monitor.refresh()
                 raise AppError("切换超时，结果尚未确认。请等待当前账号更新后重试。", 504) from None
@@ -195,7 +220,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(exc.status, {"error": str(exc)})
         except (ValueError, UnicodeError):
             return self.send(400, {"error": "请求格式无效。"})
-        except Exception:
+        except (OSError, RuntimeError, subprocess.SubprocessError):
             return self.send(503, {"error": "账号服务暂不可用。"})
 
 

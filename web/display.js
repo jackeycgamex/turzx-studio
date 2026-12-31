@@ -96,15 +96,7 @@
     if(page!=='cswap')accountPageKey=null;
     const keepCanvas=page==='ambient'&&root.dataset.page==='ambient'&&document.getElementById('ambient-canvas');
     root.dataset.page=page;if(!keepCanvas)root.innerHTML=pages[page]();
-    const dialog=document.querySelector('.token-detail-dialog[open]');
-    if(dialog){
-      const template=root.querySelector('.token-detail-trigger + template');
-      if(!template)dialog.close();
-      else{
-        const tables=template.content.querySelector('.token-tables');
-        dialog.querySelector('.token-tables').replaceWith(tables.cloneNode(true));
-      }
-    }
+    window.TurzxClaude.refreshTokenDialog(root);
     if(page==='ambient')paintAmbient();
     if(failed&&!['system','network','openai','claude','cswap'].includes(page)){root.insertAdjacentHTML('beforeend','<div class="offline-band">工作台连接中断</div>');}
     if(!renderer)resumeMotion();

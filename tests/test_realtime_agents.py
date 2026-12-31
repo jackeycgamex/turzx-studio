@@ -104,35 +104,48 @@ class RealtimeTests(unittest.TestCase):
         rows = [usage(-61, 1000, 40), usage(-60, 1100, 100), usage(-10, 1220, 120)]
         self.append('codex/thread.jsonl', *rows)
         self.append('codex/fork.jsonl', *rows)
-        self.assertEqual(self.source.collect(NOW)[2], 3)
-        self.assertEqual(self.source.collect(NOW+1)[2], 2)
+        self.assertEqual(self.source.collect(NOW)[2:], (1, 2))
+        self.assertEqual(self.source.collect(NOW+1)[2:], (0, 2))
         self.append('codex/thread.jsonl', usage(-5, 1220, 120), usage(3, 1280, 60))
-        self.assertEqual(self.source.collect(NOW+2)[2], 2)
-        self.assertEqual(self.source.collect(NOW+3)[2], 3)
-        self.assertEqual(self.source.collect(NOW+50)[2], 1)
-        self.assertEqual(self.source.collect(NOW+63)[2], 0)
+        self.assertEqual(self.source.collect(NOW+2)[2:], (0, 2))
+        self.assertEqual(self.source.collect(NOW+3)[2:], (0, 3))
+        self.assertEqual(self.source.collect(NOW+50)[2:], (0, 1))
+        self.assertEqual(self.source.collect(NOW+63)[2:], (0, 0))
+
+    def test_snapshot_sums_unrounded_rates_without_sqlite(self):
+        self.append('projects/p/main.jsonl', {'type': 'assistant', 'timestamp': stamp(0),
+                    'message': {'id': 'a', 'model': 'claude-test', 'usage': {'input_tokens': 7}}})
+        self.append('codex/a.jsonl', usage(0, 100, 13))
+        monitor = RealtimeAgents(self.path, self.source, lambda: NOW)
+        with patch('sqlite3.connect') as connect:
+            monitor.sample()
+            connect.assert_not_called()
+        stats = monitor.snapshot()
+        self.assertEqual(stats['claude_tokens_per_second'], 7/60)
+        self.assertEqual(stats['codex_tokens_per_second'], 13/60)
+        self.assertEqual(stats['tokens_per_second'], 7/60 + 13/60)
 
     def test_partial_line_and_file_replacement(self):
         path = self.append('codex/a.jsonl', meta('a'))
         with path.open('ab') as stream:
             stream.write(json.dumps(usage(0, 9999, 60)).encode())
-        self.assertEqual(self.source.collect(NOW)[2], 0)
+        self.assertEqual(self.source.collect(NOW)[3], 0)
         with path.open('ab') as stream:
             stream.write(b'\n')
-        self.assertEqual(self.source.collect(NOW)[2], 1)
+        self.assertEqual(self.source.collect(NOW)[3], 1)
         self.append('replacement', usage(0, 120, 120)).replace(path)
-        self.assertEqual(self.source.collect(NOW)[2], 2)
+        self.assertEqual(self.source.collect(NOW)[3], 2)
 
     def test_simultaneous_peak_restart_and_shanghai_boundaries(self):
         monitor = self.monitor()
         self.assertEqual(monitor.snapshot()['peaks'], {})
-        for sample in [(9, 1, 0), (2, 4, 0), (8, 3, 0)]:
+        for sample in [(9, 1, 0, 0), (2, 4, 0, 0), (8, 3, 0, 0)]:
             self.collector.collect.return_value = sample
             monitor.sample()
         expected = {'start': '2026-11-21', 'claude': 9, 'codex': 4, 'total': 11}
         self.assertEqual(json.loads(self.path.read_bytes())['today'], expected)
         monitor = self.monitor()
-        self.collector.collect.return_value = (1, 0, 0)
+        self.collector.collect.return_value = (1, 0, 0, 0)
         monitor.sample()
         self.assertEqual(monitor.snapshot()['peaks']['today'], expected)
         self.now += 1
@@ -149,7 +162,7 @@ class RealtimeTests(unittest.TestCase):
 
     def test_failure_staleness_and_atomic_write_recovery(self):
         monitor = self.monitor()
-        self.collector.collect.side_effect = [(3, 1, 0), RuntimeError(), (4, 4, 0), (4, 2, 0)]
+        self.collector.collect.side_effect = [(3, 1, 0, 0), RuntimeError(), (4, 4, 0, 0), (4, 2, 0, 0)]
         monitor.sample()
         saved = self.path.read_bytes()
         self.now += 13

@@ -1,4 +1,4 @@
-*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#fbf4ec;font-family:var(--font-ui);font-size:28px;font-weight:450}
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#fbf4ec;font-family:var(--font-ui)}body{font-size:28px;font-weight:450}
 #display{position:absolute;transform-origin:top left;width:1280px;height:720px}
 .account-card{position:relative;transition:box-shadow .15s,background .15s}
 .account-hit{position:absolute;inset:0;width:100%;height:100%;border:0;border-radius:inherit;background:transparent;cursor:pointer;touch-action:manipulation}
@@ -8,3 +8,26 @@
 #feedback{position:fixed;bottom:12px;left:50%;transform:translateX(-50%);max-width:calc(100% - 32px);width:max-content;padding:9px 16px;border:1px solid #e8dccf;border-radius:12px;background:rgba(255,252,248,.96);color:#6b5a4f;font-size:13px;line-height:1.5;text-align:center;box-shadow:0 3px 16px #2b211c0d}
 #feedback[data-error="true"]{color:#8c2f12;border-color:#c2602f}
 @media(prefers-reduced-motion:reduce){.account-card{transition:none}}
+@media (min-aspect-ratio: 1/1) {
+  #feedback{bottom:4px;padding-block:2px;line-height:18px}
+}
+@media (max-height:500px) {
+  .token-detail-dialog{padding:10px;max-height:96vh}
+  .token-detail-dialog header{margin-bottom:6px}
+  .token-detail-dialog :is(th,td){padding-block:3px}
+  .token-detail-dialog .peak{margin-top:8px;padding-top:6px}
+}
+body:has(.token-detail-dialog[open]) #feedback{visibility:hidden}
+#display.compact .account-content{margin:18px 28px 0;gap:10px}
+#display.compact .account-cards{gap:6px}
+#display.compact .account-card{padding:6px 10px;gap:4px;grid-template-columns:112px minmax(0,1fr);min-height:98px}
+#display.compact .account-meta{flex-wrap:wrap;align-content:center;gap:2px 6px}
+#display.compact .account-plan{width:100%;font-size:18px}
+#display.compact .active-account-badge{padding:2px 4px;margin:0}
+#display.compact .account-card-quotas{border:0;padding:0;gap:10px}
+#display.compact .claude-quota{grid-template-columns:minmax(0,1fr) auto;gap:5px;--quota-size:26px}
+#display.compact .claude-quota h3{font-size:16px}
+#display.compact .claude-reset strong{font-size:16px}
+#display.compact .rt-card{margin-left:14px}
+#display.compact + #feedback{bottom:4px;font-size:11px;line-height:16px;padding:4px 6px}
+#display.compact .account-wallpaper img{object-position:center 42%}

@@ -267,7 +267,7 @@
 
 .account-scene[data-count="1"] .claude-value { justify-self: start; }
 
-@media (min-aspect-ratio: 1/1) {
+@media (aspect-ratio > 1/1) {
   .account-scene[data-count="1"] .account-content { width: 758px; }
 
   .account-scene[data-layout="columns"] {
@@ -502,7 +502,7 @@ strong.claude-token-amount {
 
 .rt-card {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   align-items: center;
   height: 76px;
   border: 1px solid var(--cl-line);
@@ -516,11 +516,11 @@ strong.claude-token-amount {
   justify-content: center;
   gap: 4px;
   min-width: 0;
-  height: 44px;
-  padding: 0 24px;
+  height: 60px;
+  padding: 0 18px;
 }
 
-.rt-item + .rt-item { border-left: 1px solid var(--cl-line); }
+.rt-item + .rt-item { background: linear-gradient(var(--cl-line), var(--cl-line)) left center / 1px 44px no-repeat; }
 
 .rt-label {
   display: flex;
@@ -557,6 +557,7 @@ strong.claude-token-amount {
 
 .rt-value small {
   margin-left: -2px;
+  line-height: 20px;
   color: var(--cl-muted);
   font-size: 16px;
   font-weight: 500;
@@ -578,10 +579,11 @@ strong.claude-token-amount {
 }
 .rt-card.is-stale .rt-dot { border-style: dashed; }
 
-@media (min-aspect-ratio: 1/1) {
+@media (aspect-ratio > 1/1) {
   .has-realtime[data-count="1"] .account-content { width: 880px; }
-  .rt-card.wide-rate .rt-item:last-child .rt-value { font-size: 28px; }
+  .rt-value.wide-rate { font-size: 28px; }
   .has-realtime[data-count="5"]:not(.has-pager) .account-content { margin-top: 18px; }
+  .has-realtime[data-count="5"]:not(.has-pager) .account-card { padding-block: 7px; }
   .has-realtime.has-pager[data-count="5"] .account-content { gap: 12px; }
   .has-realtime.has-pager[data-count="5"] .account-card { padding-block: 4px; }
   .has-realtime.has-pager[data-count="5"] .account-cards { gap: 6px; }
@@ -592,7 +594,7 @@ strong.claude-token-amount {
 @media (max-aspect-ratio: 1/1) {
   .rt-card {
     width: 400px;
-    height: 138px;
+    height: 178px;
     grid-template-columns: minmax(0, 1fr);
     padding: 8px 0;
   }
@@ -603,7 +605,7 @@ strong.claude-token-amount {
     height: 40px;
     padding: 0 18px;
   }
-  .rt-item + .rt-item { border-left: 0; border-top: 1px solid var(--cl-line); }
+  .rt-item + .rt-item { background: none; border-top: 1px solid var(--cl-line); }
   .rt-value { font-size: 30px; line-height: 32px; margin-left: auto; }
   .rt-note { font-size: 12px; }
   .has-realtime .account-pager {
@@ -614,8 +616,10 @@ strong.claude-token-amount {
     margin: 0;
     grid-template-columns: 0 auto 0;
   }
-  .has-realtime[data-count="5"] .account-cards { gap: 8px; }
-  .has-realtime[data-count="3"][data-layout="columns"] .account-card { padding-block: 17px; }
-  .has-realtime[data-count="5"] .account-card { padding-block: 5px; gap: 4px; }
+  .has-realtime .account-content { margin-top: 36px; gap: 14px; }
+  .has-realtime[data-count="4"] .account-card { padding-block: 12px; }
+  .has-realtime[data-count="5"] .account-cards { gap: 6px; }
+  .has-realtime[data-count="3"][data-layout="columns"] .account-card { padding-block: 14px; }
+  .has-realtime[data-count="5"] .account-card { padding-block: 4px; gap: 4px; }
   .has-realtime[data-count="5"] .account-card-quotas { padding-top: 4px; }
 }

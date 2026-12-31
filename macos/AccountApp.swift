@@ -43,7 +43,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate {
         let process = Process()
         let pipe = Pipe()
         process.executableURL = URL(fileURLWithPath: python)
-        process.arguments = [resources.appendingPathComponent("account_app.py").path, "--port", "0", "--parent-pid", String(ProcessInfo.processInfo.processIdentifier)]
+        process.arguments = ["-B", resources.appendingPathComponent("account_app.py").path, "--port", "0", "--parent-pid", String(ProcessInfo.processInfo.processIdentifier)]
         var env = ProcessInfo.processInfo.environment
         env["PATH"] = URL(fileURLWithPath: cswap).deletingLastPathComponent().path + ":" + (env["PATH"] ?? "/usr/bin:/bin")
         process.environment = env

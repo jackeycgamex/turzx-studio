@@ -6,20 +6,26 @@
   const hint='点击账号卡片切换 · 已运行的 Claude Code 会话可能需要重新打开';
   function message(text,error=false){feedback.textContent=text;feedback.dataset.error=String(error);}
   function fit(){
-    const portrait=innerHeight>innerWidth,w=portrait?720:1280,h=portrait?1280:720;
-    const scale=Math.min(innerWidth/w,innerHeight/h);
-    Object.assign(root.style,{width:w+'px',height:h+'px',left:(innerWidth-w*scale)/2+'px',top:(innerHeight-h*scale)/2+'px',transform:`scale(${scale})`});
+    const portrait=innerHeight>=innerWidth;
+    const compact=portrait&&innerHeight<640;
+    const w=portrait?720:1280,h=compact?840:portrait?1280:720;
+    const reserve=compact?36:!portrait&&innerHeight<690?34:0;
+    const height=innerHeight-reserve;
+    const scale=Math.min(innerWidth/w,height/h);
+    root.classList.toggle('compact',compact);
+    Object.assign(root.style,{width:w+'px',height:h+'px',left:(innerWidth-w*scale)/2+'px',top:(height-h*scale)/2+'px',transform:`scale(${scale})`});
   }
   function render(){
     if(pressed)return;
     const focusId=document.activeElement?.dataset.accountId;
     const style=state.style||{};
     for(const [key,fallback] of [['image_brightness',112],['image_saturation',85],['image_fade',12]])root.style.setProperty('--'+key.replaceAll('_','-'),(style[key]??fallback)/100);
-    root.innerHTML=window.TurzxClaude.overview(state.claude,offline,style.claude_background||'thought');
-    const all=state.claude.accounts||[], visible=all.slice(0,5),active=window.TurzxClaude.activeAccount(state.claude);
-    if(all.length>5&&active&&!visible.includes(active))visible[4]=active;
+    const data={...state.claude,realtime_agents:state.realtime_agents};
+    const page=window.TurzxClaude.overviewPage(data);
+    root.innerHTML=window.TurzxClaude.overview(data,offline,style.claude_background||'thought',page);
+    window.TurzxClaude.refreshTokenDialog(root);
     root.querySelectorAll('.account-card').forEach((card,i)=>{
-      const account=visible[i], button=document.createElement('button');
+      const account=page.accounts[i], button=document.createElement('button');
       button.className='account-hit';button.type='button';button.dataset.accountId=account.id;
       const name=(account.label||('账号 '+(i+1))).replace(/^Account ([0-9]+)$/,'账号 $1');button.setAttribute('aria-label','切换到'+name);
       button.setAttribute('aria-pressed',String(account.id===state.claude.active_account_id));

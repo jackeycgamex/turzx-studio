@@ -1,10 +1,10 @@
 """Build a self-contained UI bundle using the installed Python runtime and cswap."""
 import argparse
-from pathlib import Path
 import plistlib
 import shutil
 import subprocess
 import sys
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -20,12 +20,13 @@ def main():
     app = args.output.expanduser().resolve()
     if app.exists():
         raise SystemExit(f'输出目录已存在：{app}。请指定新的 --output。')
+    subprocess.run([args.python, '-B', '-c', 'import realtime_agents'], cwd=ROOT, check=True)
     contents = app/'Contents'
     resources = contents/'Resources'
     executable = contents/'MacOS'/'ClaudeAccountPanel'
     resources.mkdir(parents=True)
     executable.parent.mkdir()
-    for name in ('account_app.py', 'claude_subscription.py', 'claude_token_usage.py', 'claude-token-pricing.json'):
+    for name in ('account_app.py', 'realtime_agents.py', 'claude_subscription.py', 'claude_token_usage.py', 'claude-token-pricing.json'):
         shutil.copy2(ROOT/name, resources/name)
     shutil.copy2(ROOT/'macos'/'AccountPanel.icns', resources/'AccountPanel.icns')
     web = resources/'web'
@@ -41,7 +42,7 @@ def main():
         plistlib.dump({'CFBundleIdentifier': 'local.turzx.claude-account-panel',
                       'CFBundleName': 'Claude 账号面板', 'CFBundleDisplayName': 'Claude 账号面板',
                       'CFBundleExecutable': 'ClaudeAccountPanel', 'CFBundlePackageType': 'APPL',
-                      'CFBundleShortVersionString': '1.0', 'CFBundleVersion': '6', 'CFBundleIconFile': 'AccountPanel',
+                      'CFBundleShortVersionString': '1.0', 'CFBundleVersion': '7', 'CFBundleIconFile': 'AccountPanel',
                       'NSHighResolutionCapable': True,
                       'NSAppTransportSecurity': {'NSAllowsLocalNetworking': True}}, stream)
     subprocess.run(['swiftc', str(ROOT/'macos'/'AccountApp.swift'), '-o', str(executable),

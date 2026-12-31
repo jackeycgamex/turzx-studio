@@ -21,20 +21,27 @@
   }
   const agentCount=value=>Number.isSafeInteger(value)&&value>=0?String(value):'—';
   function realtimeCard(stats,offline){
-    const {claude,codex,tokens_per_second:rate}=stats;
-    const speed=formatTokenRate(rate);
-    const values=[agentCount(claude),agentCount(codex),speed.split(' ')[0]];
-    const stale=offline||stats.status!=='ok'||values.includes('—')||
-      !finite(stats.updated_at)||Date.now()-stats.updated_at*1000>12000;
-    const state=stale?' is-stale':!claude&&!codex&&!rate?' is-idle':'';
-    const unit=stale?'':'<small>tok/s</small>';
-    const note=stale?'统计暂未更新':'近 60 秒平均';
-    const labels=['Claude 工作中 Agent','Codex 工作中 Agent','实时 Token'];
-    const wide=!stale&&values[2].length>6;
-    return `<div class="rt-card${state}${wide?' wide-rate':''}">${labels.map((label,i)=>`<div class="rt-item">
-      <span class="rt-label"><i class="rt-dot"></i>${label}</span>
-      <span class="rt-value">${stale?'—':values[i]}${i===2?unit+'<span class="rt-note">'+note+'</span>':''}</span>
-    </div>`).join('')}</div>`;
+    const {claude,codex,claude_tokens_per_second:claudeRate,codex_tokens_per_second:codexRate}=stats;
+    const metrics=[
+      ['Claude 工作中 Agent',agentCount(claude)],
+      ['Codex 工作中 Agent',agentCount(codex)],
+      ['Claude 实时 Token',formatTokenRate(claudeRate)],
+      ['Codex 实时 Token',formatTokenRate(codexRate)]
+    ];
+    const age=Date.now()-stats.updated_at*1000;
+    const stale=offline||stats.status!=='ok'||!finite(stats.updated_at)||age<0||age>12000||
+      metrics.some(([,value])=>value==='—');
+    const state=stale?' is-stale':!claude&&!codex&&!claudeRate&&!codexRate?' is-idle':'';
+    const items=metrics.map(([label,value],index)=>{
+      const [number,unit]=stale?['—']:value.split(' ');
+      const wide=unit&&number.length>6?' wide-rate':'';
+      const note=stale&&index===metrics.length-1?'<span class="rt-note">统计暂未更新</span>':'';
+      return `<div class="rt-item">
+        <span class="rt-label"><i class="rt-dot"></i>${label}</span>
+        <span class="rt-value${wide}">${number}${unit?`<small>${unit}</small>`:''}${note}</span>
+      </div>`;
+    });
+    return `<div class="rt-card${state}">${items.join('')}</div>`;
   }
   function peakTable(peaks){
     const rows=[['本日峰值',peaks?.today],['本周峰值',peaks?.week]];
@@ -50,6 +57,17 @@
     const updated=finite(usage?.updated_at)?new Date(usage.updated_at*1000).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai'}):'';
     const freshness=usage?.status==='ok'?'': '；统计暂未更新';
     return `<div class="claude-token-summary" aria-label="本机 Claude + Codex 使用统计" title="本机 Claude + Codex 使用记录；含输入、输出与缓存；UTC+8，自然周从周一开始，本月从 1 日开始${updated?`；统计时间 ${safe(updated)}`:''}${freshness}">${groups.map(([name,row])=>`<div class="claude-token-period"><span class="claude-token-label">${name} Token</span><strong class="claude-token-amount">${formatTokens(row?.tokens)}</strong></div>`).join('')}${details}</div>`;
+  }
+  function refreshTokenDialog(root){
+    const dialog=document.querySelector('.token-detail-dialog[open]');
+    if(dialog){
+      const template=root.querySelector('.token-detail-trigger + template');
+      if(!template)dialog.close();
+      else{
+        const tables=template.content.querySelector('.token-tables');
+        dialog.querySelector('.token-tables').replaceWith(tables.cloneNode(true));
+      }
+    }
   }
   if (typeof document !== 'undefined') document.addEventListener('click', event => {
     const trigger = event.target.closest('.token-detail-trigger');
@@ -158,5 +176,5 @@
   function overview(data={},offline=false,background='stand',page=overviewPage(data),interactive=false){
     return scene(page.accounts,data,offline,false,background,page,interactive);
   }
-  window.TurzxClaude={single,overview,overviewPage,used,remaining,reset,activeAccount,formatTokens,formatTokenRate};
+  window.TurzxClaude={single,overview,overviewPage,used,remaining,reset,activeAccount,formatTokens,formatTokenRate,refreshTokenDialog};
 })();

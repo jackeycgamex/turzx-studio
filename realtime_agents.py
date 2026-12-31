@@ -181,8 +181,10 @@ class AgentCollector:
 
     def collect(self, now):
         sessions = self.sessions()
-        tokens, children, tasks, activity, heartbeat = {}, {}, {}, {}, {}
+        claude_tokens, codex_tokens = {}, {}
+        children, tasks, activity, heartbeat = {}, {}, {}, {}
         for root, path, log, child in self.read_logs(now):
+            tokens = codex_tokens if root == self.codex else claude_tokens
             for key, (at, count) in list(log.tokens.items()):
                 if at < now - TIMEOUT:
                     del log.tokens[key]
@@ -204,8 +206,11 @@ class AgentCollector:
         claude += sum(working and 0 <= now - at < TIMEOUT for at, working in children.values())
         codex_count = sum(working and 0 <= now - activity[sid] < TIMEOUT
                           for sid, (_, working) in tasks.items())
-        rate = sum(n for at, n in tokens.values() if now - WINDOW < at <= now) / WINDOW
-        return claude, codex_count, rate
+
+        def rate(records):
+            return sum(n for at, n in records.values() if now - WINDOW < at <= now) / WINDOW
+
+        return claude, codex_count, rate(claude_tokens), rate(codex_tokens)
 
 
 def periods(now):
@@ -217,6 +222,18 @@ def valid_peak(row):
     return (isinstance(row, dict) and all(type(row.get(k)) is int and row[k] >= 0
             for k in ('claude', 'codex', 'total'))
             and max(row['claude'], row['codex']) <= row['total'] <= row['claude'] + row['codex'])
+
+
+def current_snapshot(snapshot, now):
+    data = snapshot.copy()
+    updated = data.get('updated_at')
+    if data.get('status') == 'ok' and (type(updated) not in (float, int) or not 0 <= now - updated <= STALE):
+        data['status'] = 'stale'
+    peaks = data.get('peaks')
+    data['peaks'] = {key: peaks[key].copy() for key, start in periods(now).items()
+                     if isinstance(peaks, dict) and isinstance(peaks.get(key), dict)
+                     and peaks[key].get('start', start) == start}
+    return data
 
 
 class RealtimeAgents:
@@ -266,7 +283,7 @@ class RealtimeAgents:
             now = self.clock()
             if self.peaks is None:
                 self.peaks = self.restore()
-            claude, codex, rate = self.collector.collect(now)
+            claude, codex, claude_rate, codex_rate = self.collector.collect(now)
             counts = {'claude': claude, 'codex': codex, 'total': claude + codex}
             peaks = {}
             for key, start in periods(now).items():
@@ -279,7 +296,9 @@ class RealtimeAgents:
             with self.lock:
                 self.peaks = peaks
                 self.data = {'status': 'ok', 'updated_at': now, 'claude': claude,
-                             'codex': codex, 'tokens_per_second': rate}
+                             'codex': codex, 'claude_tokens_per_second': claude_rate,
+                             'codex_tokens_per_second': codex_rate,
+                             'tokens_per_second': claude_rate + codex_rate}
         except Exception:
             LOG.debug('Realtime agent sampling failed', exc_info=True)
             with self.lock:
@@ -294,10 +313,4 @@ class RealtimeAgents:
     def snapshot(self):
         now = self.clock()
         with self.lock:
-            data = self.data.copy()
-            peaks = self.peaks or {}
-            data['peaks'] = {key: peaks[key].copy() for key, start in periods(now).items()
-                             if peaks.get(key, {}).get('start') == start}
-        if data['status'] == 'ok' and not 0 <= now - data['updated_at'] <= STALE:
-            data['status'] = 'stale'
-        return data
+            return current_snapshot({**self.data, 'peaks': self.peaks or {}}, now)

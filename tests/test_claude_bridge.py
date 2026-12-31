@@ -49,8 +49,10 @@ class ClaudeBridgeTests(unittest.TestCase):
             return json.load(response)
 
     def test_claude_endpoint_matches_state_and_does_not_refresh(self):
-        self.RealtimeAgents.snapshot.return_value = {'status': 'ok', 'claude': 2}
-        self.assertEqual(self.request('/api/state')['realtime_agents'], {'status': 'ok', 'claude': 2})
+        stats = {'status': 'ok', 'claude': 2, 'codex': 1, 'claude_tokens_per_second': 2.5,
+                 'codex_tokens_per_second': 3, 'tokens_per_second': 5.5}
+        self.RealtimeAgents.snapshot.return_value = stats
+        self.assertEqual(self.request('/api/state')['realtime_agents'], stats)
         direct = self.request('/api/claude')
         self.assertEqual(direct, self.request('/api/state')['claude'])
         self.assertEqual(direct['active_account_id'], '2')

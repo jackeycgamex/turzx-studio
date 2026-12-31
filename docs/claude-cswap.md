@@ -72,11 +72,11 @@ node tests/test_subscription_ui.cjs
 
 ## 实时 Agent 和 Token
 
-Studio 启动独立线程，每 3 秒采样一次。采样不依赖页面、账号轮播或 USB 连接。`/api/state` 的 `realtime_agents` 返回 `status`、`updated_at`、`claude`、`codex`、`tokens_per_second` 和 `peaks`。只有多账号投屏页面使用这个字段。独立账号面板仍只显示累计统计。
+Studio 启动独立线程，每 3 秒采样一次。采样不依赖页面、账号轮播或 USB 连接。投屏服务 `/api/state` 和[独立账号面板](account-app.md) `/api/app-state` 的 `realtime_agents` 在采样成功时返回 `status`、`updated_at`、`claude`、`codex`、`claude_tokens_per_second`、`codex_tokens_per_second`、`tokens_per_second` 和 `peaks`。两端都显示两个工作中 Agent 数和两个独立速率。四项全部为零时显示空闲。
 
 - Claude：读取配置目录的 `sessions/*.json`。只接受存活且不是僵尸的 PID。每个 `sessionId` 取最近的状态。工作状态为 `busy`、`working`、`running`、`active`、`processing`。主会话在最近 300 秒内须有状态时间或主日志活动。空闲状态不计入主会话。
 - Claude 子 Agent：读取 `projects/*/<sessionId>/subagents/agent-*.jsonl`。要求父进程存活，按父会话和子日志文件名去重。最近 300 秒内的 user、progress、api-request、assistant 表示活动。assistant 的 stop_reason 为空、tool_use 或 pause_turn 时仍在工作。end_turn 等终止原因结束计数。附件不重新激活子 Agent。
 - Codex：每份日志取首条有效 session_meta 的 id，缺失时依次用 session_id、文件名。子线程可能包含父线程的历史 session_meta，不能覆盖当前线程标识。task_started 开始计数，task_complete、turn_aborted 停止计数。连续 300 秒没有 event_msg 时停止计数。线程副本按同一标识合并。
-- 速率：使用累计统计的日志目录和解析函数。Claude 使用请求和消息标识，Codex 使用事件时间及用量字段。重复记录取最早时间和最大数量。区间为 (采样时刻 − 60 秒, 采样时刻]。输入、输出和缓存的去重总量除以 60。采集器只在内存保留游标和近期记录，不读写累计统计 SQLite。
+- 速率：使用累计统计的日志目录和解析函数。Claude 使用请求和消息标识，Codex 使用事件时间及用量字段。重复记录取最早时间和最大数量。区间为 (采样时刻 − 60 秒, 采样时刻]。Claude 和 Codex 分别将输入、输出和缓存的去重总量除以 60。两个未取整的速率相加得到 `tokens_per_second`。采集器只在内存保留游标和近期记录，不读写累计统计 SQLite。
 - 峰值：`peaks.today` 和 `peaks.week` 分别记录 Claude、Codex 和同一次采样的合计最大值。按 UTC+8 每日和每周一 00:00 重置。只记录服务运行期间的有效采样，不回算历史。变化时原子替换 `runtime/agent-peaks.json`，重启后恢复当前周期。
 - 采样未完成、采集异常、超过 12 秒未更新或页面轮询失败时，实时卡显示「—」和「统计暂未更新」。无有效峰值时显示「—」。有效零值显示 0。打开的 Token 明细随页面轮询更新。
