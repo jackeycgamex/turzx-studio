@@ -14,10 +14,39 @@
     const [divisor,unit]=units.find(([n])=>value>=n)||units[3];
     return (value/divisor).toFixed(1)+unit;
   };
-  function tokenSummary(usage){
+  function formatTokenRate(value){
+    if(!finite(value)||value<0)return '—';
+    const number=value>=1e6?(value/1e6).toFixed(1)+'M':value>=1000?(value/1000).toFixed(1)+'K':Math.round(value);
+    return number+' tok/s';
+  }
+  const agentCount=value=>Number.isSafeInteger(value)&&value>=0?String(value):'—';
+  function realtimeCard(stats,offline){
+    const {claude,codex,tokens_per_second:rate}=stats;
+    const speed=formatTokenRate(rate);
+    const values=[agentCount(claude),agentCount(codex),speed.split(' ')[0]];
+    const stale=offline||stats.status!=='ok'||values.includes('—')||
+      !finite(stats.updated_at)||Date.now()-stats.updated_at*1000>12000;
+    const state=stale?' is-stale':!claude&&!codex&&!rate?' is-idle':'';
+    const unit=stale?'':'<small>tok/s</small>';
+    const note=stale?'统计暂未更新':'近 60 秒平均';
+    const labels=['Claude 工作中 Agent','Codex 工作中 Agent','实时 Token'];
+    const wide=!stale&&values[2].length>6;
+    return `<div class="rt-card${state}${wide?' wide-rate':''}">${labels.map((label,i)=>`<div class="rt-item">
+      <span class="rt-label"><i class="rt-dot"></i>${label}</span>
+      <span class="rt-value">${stale?'—':values[i]}${i===2?unit+'<span class="rt-note">'+note+'</span>':''}</span>
+    </div>`).join('')}</div>`;
+  }
+  function peakTable(peaks){
+    const rows=[['本日峰值',peaks?.today],['本周峰值',peaks?.week]];
+    return `<section class="peak"><table>
+      <thead><tr><th>峰值 Agent</th><th>Claude</th><th>Codex</th><th>合计</th></tr></thead>
+      <tbody>${rows.map(([label,row])=>`<tr><th scope="row">${label}</th><td>${agentCount(row?.claude)}</td><td>${agentCount(row?.codex)}</td><td>${agentCount(row?.total)}</td></tr>`).join('')}</tbody>
+    </table><p class="peak-note">合计为同一时刻 Claude+Codex 之和的最大值</p></section>`;
+  }
+  function tokenSummary(usage,stats){
     const groups=[['今日',usage?.today],['昨日',usage?.yesterday],['本周',usage?.week],['上周',usage?.last_week],['本月',usage?.month]];
     const rows = groups.map(([name, row]) => `<tr><th scope="row">${name}</th><td>${formatTokens(row?.claude_tokens)}</td><td>${formatTokens(row?.codex_tokens)}</td><td>${formatTokens(row?.tokens)}</td></tr>`).join('');
-    const details = `<button type="button" class="token-detail-trigger" aria-haspopup="dialog" aria-label="查看 Token 明细">明细</button><template><form method="dialog"><header><b>Token 明细</b><button aria-label="关闭明细">关闭</button></header><table><thead><tr><th>时段</th><th>Claude</th><th>Codex</th><th>合计</th></tr></thead><tbody>${rows}</tbody></table></form></template>`;
+    const details = `<button type="button" class="token-detail-trigger" aria-haspopup="dialog" aria-label="查看 Token 明细">明细</button><template><form method="dialog"><header><b>Token 明细</b><button aria-label="关闭明细">关闭</button></header><div class="token-tables"><table><thead><tr><th>时段</th><th>Claude</th><th>Codex</th><th>合计</th></tr></thead><tbody>${rows}</tbody></table>${stats?peakTable(stats.peaks):''}</div></form></template>`;
     const updated=finite(usage?.updated_at)?new Date(usage.updated_at*1000).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai'}):'';
     const freshness=usage?.status==='ok'?'': '；统计暂未更新';
     return `<div class="claude-token-summary" aria-label="本机 Claude + Codex 使用统计" title="本机 Claude + Codex 使用记录；含输入、输出与缓存；UTC+8，自然周从周一开始，本月从 1 日开始${updated?`；统计时间 ${safe(updated)}`:''}${freshness}">${groups.map(([name,row])=>`<div class="claude-token-period"><span class="claude-token-label">${name} Token</span><strong class="claude-token-amount">${formatTokens(row?.tokens)}</strong></div>`).join('')}${details}</div>`;
@@ -84,13 +113,15 @@
   function scene(accounts,data,offline,singleView=false,background='stand',page=null,interactive=false){
     const count=accounts.length;
     const paged=page?.pageCount>1;
+    const stats=singleView?null:data.realtime_agents;
+    const realtime=stats?' has-realtime'+(paged?' has-pager':''):'';
     const layout=paged||count>=4?'rows':count>=2?'columns':'single';
     const title=singleView?'Claude 订阅':'Claude';
-    return `<section class="claude-screen account-scene" data-count="${count}" data-layout="${layout}" aria-label="${title}">
+    return `<section class="claude-screen account-scene${realtime}" data-count="${count}" data-layout="${layout}" aria-label="${title}">
       <div class="account-content">
         <header class="claude-head">
           <h1>${mark}${title}</h1>
-          ${singleView?'':tokenSummary(data.token_usage)}
+          ${singleView?'':tokenSummary(data.token_usage,stats)}
         </header>
         ${count?`<div class="account-cards">${accounts.map(account=>accountCard(account,data,offline||data.stale===true)).join('')}</div>
           ${singleView?models(accounts[0]):''}`:`<div class="claude-empty">
@@ -102,6 +133,7 @@
           <span aria-label="第 ${page.index+1} 页，共 ${page.pageCount} 页">${page.index+1} / ${page.pageCount}</span>
           ${interactive?'<button type="button" data-step="1" aria-label="下一页">›</button>':''}
         </div>`:''}
+        ${stats?realtimeCard(stats,offline):''}
       </div>
       ${wallpaper(background)}
     </section>`;
@@ -126,5 +158,5 @@
   function overview(data={},offline=false,background='stand',page=overviewPage(data),interactive=false){
     return scene(page.accounts,data,offline,false,background,page,interactive);
   }
-  window.TurzxClaude={single,overview,overviewPage,used,remaining,reset,activeAccount,formatTokens};
+  window.TurzxClaude={single,overview,overviewPage,used,remaining,reset,activeAccount,formatTokens,formatTokenRate};
 })();

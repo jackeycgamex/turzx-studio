@@ -29,6 +29,7 @@ from panel_calibration import (
     prepare_panel_image,
     validate_calibration,
 )
+from realtime_agents import RealtimeAgents
 from subscription import SubscriptionMonitor
 from telemetry import Telemetry
 
@@ -138,6 +139,10 @@ def save_display_preferences(path, state):
             temporary.unlink(missing_ok=True)
 
 
+class InvalidControlBody(TypeError):
+    pass
+
+
 class SessionPaused(Exception):
     """Normal cancellation, not a device error."""
 
@@ -184,6 +189,8 @@ class Studio:
         self.motion = AnimationState()
         self.subscription = SubscriptionMonitor()
         self.claude = ClaudeMonitor()
+        self.realtime = RealtimeAgents(RUNTIME / "agent-peaks.json")
+        self.realtime.start()
         self.last_subscription_page_at = time.monotonic()
         self.frame_times = deque(maxlen=30)
         self.state = {
@@ -217,6 +224,7 @@ class Studio:
             result["animation"] = self.motion.snapshot()
             result["subscription"] = self.subscription.snapshot()
             result["claude"] = self.claude.snapshot()
+            result["realtime_agents"] = self.realtime.snapshot()
             if self.focus_deadline is not None:
                 result["focus"]["remaining"] = max(0, math.ceil(self.focus_deadline-time.monotonic()))
             return result
@@ -391,7 +399,7 @@ class Studio:
 
     def control(self, changes):
         if not isinstance(changes, dict):
-            raise ValueError("请求必须为 JSON 对象。")
+            raise InvalidControlBody("请求必须为 JSON 对象。")
         allowed = {"panel_calibration", "panel_color_order", "page", "rotation", "fps", "auto", "interval", "note", "brightness", "action", "focus_duration", "animation",
                    "subscription_view", "subscription_auto", "subscription_bucket", "subscription_background", "subscription_background_transparency"}
         allowed.add("claude_background")
@@ -550,6 +558,7 @@ class Studio:
 
     def close(self):
         self.stopping.set()
+        self.realtime.close()
         self.stop()
         self.metrics.close()
         self.subscription.close()
@@ -662,7 +671,7 @@ class Handler(BaseHTTPRequestHandler):
                     threading.Thread(target=self.server.shutdown, daemon=True).start()
                 return
             return self.send(404, {"error": "Unknown endpoint"})
-        except (ValueError, json.JSONDecodeError) as exc:
+        except (ValueError, InvalidControlBody) as exc:
             return self.send(400, {"error": str(exc)})
         except Exception as exc:
             LOG.exception("Control failed")

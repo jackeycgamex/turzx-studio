@@ -1,7 +1,8 @@
+const screenURL=process.env.SCREEN_URL||'http://127.0.0.1:8765';
 const {chromium}=require('playwright');const assert=require('node:assert/strict');const fs=require('fs');
 (async()=>{
  fs.mkdirSync('runtime/designer-verification',{recursive:true});
- const original=await(await fetch('http://127.0.0.1:8765/api/state')).json();const metrics=await(await fetch('http://127.0.0.1:8765/api/metrics')).json();const info=await(await fetch('http://127.0.0.1:8765/api/info')).json();
+ const original=await(await fetch(screenURL+'/api/state')).json();const metrics=await(await fetch(screenURL+'/api/metrics')).json();const info=await(await fetch(screenURL+'/api/info')).json();
  const b=await chromium.launch({channel:'chrome',headless:true});let count=0;const errors=[];
  for(const width of [1440,390]){
  let state={...structuredClone(original),page:'system',claude_background:'stand',connected:true,streaming:false,error:null},offline=false,fail=false,release=null;const requests=[];
@@ -12,7 +13,7 @@ const {chromium}=require('playwright');const assert=require('node:assert/strict'
  if(patch.action==='focus_start')state.focus.running=true;if(patch.action==='focus_pause')state.focus.running=false;if(patch.action==='focus_reset')state.focus={duration:1500,remaining:1500,running:false};
  state={...state,...patch,animation:{...state.animation,...patch.animation}};delete state.action;await route.fulfill({json:state});
  }else if(url.pathname==='/api/state'){await route.fulfill({status:offline?503:200,json:offline?{error:'offline'}:state});}else if(url.pathname==='/api/metrics')await route.fulfill({json:metrics});else if(url.pathname==='/api/info')await route.fulfill({json:info});else await route.abort();});
- await p.goto('http://127.0.0.1:8765/');await p.waitForSelector('#connection.online');
+ await p.goto(screenURL+'/');await p.waitForSelector('#connection.online');
  const tab=async name=>{if(width<768)await p.locator(`[data-tab="${name}"]`).click();};
  const last=async expected=>{await p.waitForTimeout(100);assert.deepEqual(requests.at(-1),expected);count++;};
  for(const scene of ['system','network','clock','focus','ambient','openai','claude','cswap','media','guide','calibrate']){await p.locator(`[data-page="${scene}"]`).click();await last({page:scene});assert.equal(await p.locator(`[data-page="${scene}"]`).getAttribute('aria-current'),'true');}

@@ -69,3 +69,14 @@ node tests/test_subscription_ui.cjs
 数量使用 K（10³）、M（10⁶）、B（10⁹）、T（10¹²），保留 1 位小数。页面不显示等价美元。API 的 `cost_usd` 字段保留按模型标准 API 单价折算的估值。估值不代表订阅费用或实际扣费，也不包含工具请求费用、快速模式、批处理或地区定价差异。价格快照位于 `claude-token-pricing.json`，来源为 LiteLLM 公共价格表，并保存抓取时间与来源哈希。Codex 模型价格使用 OpenAI 标准 API 价格，包含 `gpt-6.3-astra` 和 `gpt-5.6-luna`。支持缓存时长和长上下文价差。未知模型保留 Token 数量，`cost_usd` 为 `null`。
 
 服务每 30 秒增量扫描日志。SQLite 缓存位于 `~/.cache/turzx/claude-token-usage.sqlite3`，仅保存文件游标、哈希化消息标识、时间、token 与金额，不保存对话正文。缺失日志目录时显示 `—`；可用目录无记录时显示零。读取失败时保留最近一次数值，悬停统计区可查看统计时间及未更新状态。查看页面不调用模型。
+
+## 实时 Agent 和 Token
+
+Studio 启动独立线程，每 3 秒采样一次。采样不依赖页面、账号轮播或 USB 连接。`/api/state` 的 `realtime_agents` 返回 `status`、`updated_at`、`claude`、`codex`、`tokens_per_second` 和 `peaks`。只有多账号投屏页面使用这个字段。独立账号面板仍只显示累计统计。
+
+- Claude：读取配置目录的 `sessions/*.json`。只接受存活且不是僵尸的 PID。每个 `sessionId` 取最近的状态。工作状态为 `busy`、`working`、`running`、`active`、`processing`。主会话在最近 300 秒内须有状态时间或主日志活动。空闲状态不计入主会话。
+- Claude 子 Agent：读取 `projects/*/<sessionId>/subagents/agent-*.jsonl`。要求父进程存活，按父会话和子日志文件名去重。最近 300 秒内的 user、progress、api-request、assistant 表示活动。assistant 的 stop_reason 为空、tool_use 或 pause_turn 时仍在工作。end_turn 等终止原因结束计数。附件不重新激活子 Agent。
+- Codex：每份日志取首条有效 session_meta 的 id，缺失时依次用 session_id、文件名。子线程可能包含父线程的历史 session_meta，不能覆盖当前线程标识。task_started 开始计数，task_complete、turn_aborted 停止计数。连续 300 秒没有 event_msg 时停止计数。线程副本按同一标识合并。
+- 速率：使用累计统计的日志目录和解析函数。Claude 使用请求和消息标识，Codex 使用事件时间及用量字段。重复记录取最早时间和最大数量。区间为 (采样时刻 − 60 秒, 采样时刻]。输入、输出和缓存的去重总量除以 60。采集器只在内存保留游标和近期记录，不读写累计统计 SQLite。
+- 峰值：`peaks.today` 和 `peaks.week` 分别记录 Claude、Codex 和同一次采样的合计最大值。按 UTC+8 每日和每周一 00:00 重置。只记录服务运行期间的有效采样，不回算历史。变化时原子替换 `runtime/agent-peaks.json`，重启后恢复当前周期。
+- 采样未完成、采集异常、超过 12 秒未更新或页面轮询失败时，实时卡显示「—」和「统计暂未更新」。无有效峰值时显示「—」。有效零值显示 0。打开的 Token 明细随页面轮询更新。

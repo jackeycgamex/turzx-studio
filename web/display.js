@@ -76,7 +76,7 @@
     }
     const view=window.TurzxClaude.overviewPage(data,accountPageIndex);
     accountPageIndex=view.index;
-    return window.TurzxClaude.overview(data,failed,state.claude_background,view);
+    return window.TurzxClaude.overview({...data,realtime_agents:state.realtime_agents},failed,state.claude_background,view);
   }
   const pages={system:systemPage,network:networkPage,clock:clockPage,focus:focusPage,ambient:ambientPage,openai:()=>window.TurzxSubscription.render(state.subscription,state.subscription_view,state.subscription_bucket,failed,state.subscription_background,state.subscription_background_transparency),claude:()=>window.TurzxClaude.single(state.claude,failed,state.claude_background),cswap:claudeOverview,media:mediaPage,guide:guidePage,calibrate:calibratePage};
   function paintAmbient(){
@@ -96,6 +96,15 @@
     if(page!=='cswap')accountPageKey=null;
     const keepCanvas=page==='ambient'&&root.dataset.page==='ambient'&&document.getElementById('ambient-canvas');
     root.dataset.page=page;if(!keepCanvas)root.innerHTML=pages[page]();
+    const dialog=document.querySelector('.token-detail-dialog[open]');
+    if(dialog){
+      const template=root.querySelector('.token-detail-trigger + template');
+      if(!template)dialog.close();
+      else{
+        const tables=template.content.querySelector('.token-tables');
+        dialog.querySelector('.token-tables').replaceWith(tables.cloneNode(true));
+      }
+    }
     if(page==='ambient')paintAmbient();
     if(failed&&!['system','network','openai','claude','cswap'].includes(page)){root.insertAdjacentHTML('beforeend','<div class="offline-band">工作台连接中断</div>');}
     if(!renderer)resumeMotion();

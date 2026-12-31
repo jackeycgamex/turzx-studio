@@ -1,9 +1,9 @@
 """HTTP integration without account credentials or USB hardware."""
 import json
-from pathlib import Path
 import tempfile
 import threading
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
@@ -17,7 +17,7 @@ class ClaudeBridgeTests(unittest.TestCase):
         self.addCleanup(self.folder.cleanup)
         self.server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
         self.server.daemon_threads = True
-        for name in ('Telemetry', 'SubscriptionMonitor', 'ClaudeMonitor'):
+        for name in ('Telemetry', 'SubscriptionMonitor', 'ClaudeMonitor', 'RealtimeAgents'):
             mock = patch('server.' + name).start()
             self.addCleanup(patch.stopall)
             mock.return_value.snapshot.return_value = {}
@@ -49,6 +49,8 @@ class ClaudeBridgeTests(unittest.TestCase):
             return json.load(response)
 
     def test_claude_endpoint_matches_state_and_does_not_refresh(self):
+        self.RealtimeAgents.snapshot.return_value = {'status': 'ok', 'claude': 2}
+        self.assertEqual(self.request('/api/state')['realtime_agents'], {'status': 'ok', 'claude': 2})
         direct = self.request('/api/claude')
         self.assertEqual(direct, self.request('/api/state')['claude'])
         self.assertEqual(direct['active_account_id'], '2')
@@ -68,6 +70,14 @@ class ClaudeBridgeTests(unittest.TestCase):
             self.request('/api/control', {'action': 'claude_refresh'}, 'https://example.com')
         self.assertEqual(caught.exception.code, 403)
         caught.exception.close()
+        self.ClaudeMonitor.refresh.assert_not_called()
+
+    def test_non_object_control_returns_bad_request(self):
+        with self.assertRaises(HTTPError) as caught:
+            self.request('/api/control', ['claude_refresh'])
+        with caught.exception as response:
+            self.assertEqual(response.code, 400)
+            self.assertEqual(json.load(response), {'error': '请求必须为 JSON 对象。'})
         self.ClaudeMonitor.refresh.assert_not_called()
 
 
